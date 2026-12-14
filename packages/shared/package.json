@@ -1,7 +1,7 @@
 {
   "name": "@akagi-ng/shared",
   "private": true,
-  "version": "1.2.3",
+  "version": "1.3.0",
   "description": "Data contracts and platform-independent rules for the main process and renderer",
   "license": "AGPL-3.0",
   "type": "module",

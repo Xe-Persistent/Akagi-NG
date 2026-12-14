@@ -1,7 +1,7 @@
 {
   "name": "@akagi-ng/main",
   "private": true,
-  "version": "1.2.3",
+  "version": "1.3.0",
   "description": "Akagi-NG Electron Desktop App",
   "author": "Akagi-NG Contributors",
   "license": "AGPL-3.0",

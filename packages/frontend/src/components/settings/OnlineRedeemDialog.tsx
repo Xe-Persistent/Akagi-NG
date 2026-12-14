@@ -1,6 +1,6 @@
 import type { IpcResult } from '@akagi-ng/shared/ipc';
-import type { RedeemOutcome } from '@akagi-ng/shared/online';
-import { useActionState, useState } from 'react';
+import type { KeyStatus, RedeemOutcome } from '@akagi-ng/shared/online';
+import { startTransition, useActionState, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { redeemApi } from '@/api/online';
@@ -20,9 +20,8 @@ interface OnlineRedeemDialogProps {
   onOpenChange: (open: boolean) => void;
   /** Whether a key is already stored, i.e. whether there is one to renew. */
   configured: boolean;
-  /** The stored key's last four characters and expiry, for the renewal notice. */
   last4: string;
-  expiresAt: string;
+  status: Pick<KeyStatus, 'plan' | 'expiresAt'> | null;
   /** Called once a key was minted or extended, so the caller can refresh. */
   onStored: () => void;
 }
@@ -31,19 +30,8 @@ interface OnlineRedeemDialogProps {
  * Exchanges a purchase code for a key — or for more time on the key already
  * stored. The main process stores the key as soon as it is minted (the service
  * hands it out once), so this dialog never sees it.
- *
- * A real `<form>` with a `useActionState` action: Enter submits, the pending
- * state comes from the action itself, and closing the dialog drops the whole
- * attempt along with the unmounted subtree.
  */
-export function OnlineRedeemDialog({
-  open,
-  onOpenChange,
-  configured,
-  last4,
-  expiresAt,
-  onStored,
-}: OnlineRedeemDialogProps) {
+export function OnlineRedeemDialog({ open, onOpenChange, ...form }: OnlineRedeemDialogProps) {
   const { t } = useTranslation();
 
   return (
@@ -54,30 +42,17 @@ export function OnlineRedeemDialog({
           <DialogDescription>{t('settings.ot.redeem_desc')}</DialogDescription>
         </DialogHeader>
 
-        <RedeemForm
-          configured={configured}
-          last4={last4}
-          expiresAt={expiresAt}
-          onStored={onStored}
-        />
+        <RedeemForm {...form} />
       </DialogContent>
     </Dialog>
   );
 }
 
-interface RedeemFormProps {
-  configured: boolean;
-  last4: string;
-  expiresAt: string;
-  onStored: () => void;
-}
+type RedeemFormProps = Omit<OnlineRedeemDialogProps, 'open' | 'onOpenChange'>;
 
-function RedeemForm({ configured, last4, expiresAt, onStored }: RedeemFormProps) {
+function RedeemForm({ configured, status, last4, onStored }: RedeemFormProps) {
   const { t } = useTranslation();
-  // Whoever redeems a code while holding a live key almost always wants more
-  // time on it, so renewal starts on; with no key stored there is nothing else
-  // it could mean, and the switch is disabled.
-  const [renew, setRenew] = useState(configured);
+  const [renew, setRenew] = useState(Boolean(status?.plan));
   const renewing = configured && renew;
 
   const [state, submit, isPending] = useActionState(
@@ -105,9 +80,17 @@ function RedeemForm({ configured, last4, expiresAt, onStored }: RedeemFormProps)
   }
 
   return (
-    <form action={submit} className='space-y-3'>
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        const data = new FormData(event.currentTarget);
+        startTransition(() => submit(data));
+      }}
+      className='space-y-3'
+    >
       <Input
         name='code'
+        disabled={isPending}
         required
         placeholder={t('settings.ot.redeem_code')}
         aria-label={t('settings.ot.redeem_code')}
@@ -123,7 +106,7 @@ function RedeemForm({ configured, last4, expiresAt, onStored }: RedeemFormProps)
         <Switch
           name='renew'
           checked={renewing}
-          disabled={!configured}
+          disabled={!configured || isPending}
           onCheckedChange={setRenew}
           aria-label={t('settings.ot.redeem_renew')}
         />
@@ -131,15 +114,20 @@ function RedeemForm({ configured, last4, expiresAt, onStored }: RedeemFormProps)
 
       {renewing && (
         <p className='text-xs text-muted-foreground'>
-          {t('settings.ot.key_last4', { last4 })} · {t('settings.ot.expires_at')}: {expiresAt}
+          {t('settings.ot.key_last4', { last4 })}
+          {status?.expiresAt && ` · ${t('settings.ot.expires_at')}: ${status.expiresAt}`}
         </p>
       )}
 
       {/* A renewal is tied to the stored key, so a minting email does nothing. */}
       {!renewing && (
         <>
+          {configured && (
+            <p className='text-xs text-muted-foreground'>{t('settings.ot.purchase_replace')}</p>
+          )}
           <Input
             name='email'
+            disabled={isPending}
             type='email'
             placeholder={t('settings.ot.redeem_email')}
             aria-label={t('settings.ot.redeem_email')}

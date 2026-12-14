@@ -140,6 +140,48 @@ describe('the online account', () => {
 });
 
 describe('the checkout timer', () => {
+  it.each(['redemption', 'confirm-abandon', 'starting'] as const)(
+    'waits for explicit action in the %s phase',
+    async (phase) => {
+      vi.useFakeTimers();
+      const { invoke } = setup();
+      const busy = vi.fn();
+      watchPurchase(phase, vi.fn(), vi.fn(), busy);
+      await vi.advanceTimersByTimeAsync(12000);
+      expect(invoke).not.toHaveBeenCalled();
+      expect(busy).not.toHaveBeenCalled();
+    },
+  );
+
+  it('keeps polling for payment after the checkout link expires', async () => {
+    vi.useFakeTimers();
+    const { invoke } = setup();
+    const pending = success({ ...ORDER, status: 'pending', stored: false, canReopen: false });
+    invoke.mockResolvedValueOnce(pending).mockResolvedValueOnce(success(ORDER));
+    const result = vi.fn();
+    const stored = vi.fn();
+    const close = watchPurchase('payment', result, stored, vi.fn());
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(result).toHaveBeenCalledExactlyOnceWith(pending);
+    expect(stored).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(9000);
+    expect(stored).toHaveBeenCalledOnce();
+    expect(invoke).toHaveBeenCalledTimes(2);
+    close?.();
+  });
+
+  it('stops auto-polling when a paid code needs manual recovery', async () => {
+    vi.useFakeTimers();
+    const { invoke } = setup();
+    invoke.mockResolvedValueOnce(success({ ...ORDER, stored: false, redemptionPending: true }));
+    const stored = vi.fn();
+    const close = watchPurchase('collecting', vi.fn(), stored, vi.fn());
+    await vi.advanceTimersByTimeAsync(12000);
+    expect(invoke).toHaveBeenCalledTimes(1);
+    expect(stored).not.toHaveBeenCalled();
+    close?.();
+  });
+
   it('waits for the previous poll, retries a failed request and stops after collection', async () => {
     vi.useFakeTimers();
     const { invoke } = setup();
@@ -147,16 +189,19 @@ describe('the checkout timer', () => {
     invoke.mockReturnValueOnce(response.promise).mockResolvedValueOnce(success(ORDER));
     const result = vi.fn();
     const stored = vi.fn();
-    const close = watchPurchase(result, stored);
+    const busy = vi.fn();
+    const close = watchPurchase('payment', result, stored, busy);
     await vi.advanceTimersByTimeAsync(12000);
     expect(invoke).toHaveBeenCalledTimes(1);
+    expect(busy.mock.calls).toEqual([[true]]);
     response.reject(new Error('timeout'));
     await vi.advanceTimersByTimeAsync(3000);
     expect(result.mock.calls).toEqual([[{ success: false, error: 'timeout' }], [success(ORDER)]]);
     await vi.advanceTimersByTimeAsync(9000);
     expect(stored).toHaveBeenCalledTimes(1);
     expect(invoke).toHaveBeenCalledTimes(2);
-    close();
+    expect(busy.mock.calls).toEqual([[true], [false], [true], [false]]);
+    close?.();
   });
 
   it('refreshes the account after a late write without updating a closed dialog', async () => {
@@ -166,9 +211,9 @@ describe('the checkout timer', () => {
     invoke.mockReturnValueOnce(response.promise);
     const result = vi.fn();
     const stored = vi.fn();
-    const close = watchPurchase(result, stored);
+    const close = watchPurchase('payment', result, stored, vi.fn());
     await vi.advanceTimersByTimeAsync(3000);
-    close();
+    close?.();
     response.resolve(success(ORDER));
     await vi.advanceTimersByTimeAsync(9000);
     expect(result).not.toHaveBeenCalled();

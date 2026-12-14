@@ -1,3 +1,4 @@
+import { planLabel } from '@akagi-ng/shared/products';
 import type { Settings } from '@akagi-ng/shared/settings';
 import { Activity, ShoppingCart, Ticket } from 'lucide-react';
 import { useState } from 'react';
@@ -66,6 +67,7 @@ export function OnlineAccountFields({
   const [redeemOpen, setRedeemOpen] = useState(false);
   const [purchaseOpen, setPurchaseOpen] = useState(false);
   const [timeoutDraft, setTimeoutDraft] = useState<string | null>(null);
+  const checkingKey = !account.keyInfo || (configured && !keyStatus && !keyError);
 
   const timeoutMs = settings.ot.react_timeout_ms;
 
@@ -137,7 +139,7 @@ export function OnlineAccountFields({
                 variant='outline'
                 size='2'
                 className='gap-1.5'
-                disabled={changingKey}
+                disabled={changingKey || checkingKey}
                 onClick={() => setRedeemOpen(true)}
               >
                 <Ticket className='h-4 w-4' />
@@ -184,7 +186,7 @@ export function OnlineAccountFields({
               status arrives: the panel keeps its height instead of growing when
               the answer does, and the fields are visible before they are known. */}
           <span>
-            {t('settings.ot.plan')}: {known(keyStatus?.plan)}
+            {t('settings.ot.plan')}: {keyStatus ? planLabel(keyStatus.plan) : UNKNOWN}
           </span>
           <span>
             {t('settings.ot.expires_at')}: {known(keyStatus?.expiresAt)}
@@ -238,7 +240,7 @@ export function OnlineAccountFields({
         onOpenChange={setRedeemOpen}
         configured={configured}
         last4={last4}
-        expiresAt={keyStatus?.expiresAt ?? ''}
+        status={keyStatus}
         onStored={() => void account.reload()}
       />
       <OnlinePurchaseDialog

@@ -1,3 +1,10 @@
-import { register } from 'node:module';
+import { registerHooks } from 'node:module';
 
-register('./electron-loader.mjs', import.meta.url);
+const electronStub = import.meta.resolve('../packages/main/test/electron-stub.ts');
+
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (specifier !== 'electron') return nextResolve(specifier, context);
+    return { url: electronStub, shortCircuit: true };
+  },
+});

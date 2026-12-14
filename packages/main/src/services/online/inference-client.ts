@@ -213,7 +213,7 @@ export class InferenceClient {
     });
 
     return {
-      key: typeof payload.key === 'string' && payload.key ? payload.key : null,
+      key: text(payload.key).trim() || null,
       keyLast4: text(payload.key_last4),
       plan: text(payload.plan),
       expiresAt: text(payload.expires_at),
@@ -236,9 +236,9 @@ export class InferenceClient {
       label: 'checkout',
     });
 
-    const checkoutId = text(payload.checkout_id);
-    const checkoutUrl = text(payload.checkout_url);
-    const claimSecret = text(payload.claim_secret);
+    const checkoutId = text(payload.checkout_id).trim();
+    const checkoutUrl = text(payload.checkout_url).trim();
+    const claimSecret = text(payload.claim_secret).trim();
     if (!checkoutId || !checkoutUrl || !claimSecret) {
       throw new InferenceError('invalid-response', 'checkout returned an incomplete response');
     }
@@ -260,8 +260,8 @@ export class InferenceClient {
 
     return {
       status: checkoutState(payload.status),
-      key: typeof payload.key === 'string' && payload.key ? payload.key : null,
-      code: typeof payload.code === 'string' && payload.code ? payload.code : null,
+      key: text(payload.key).trim() || null,
+      code: text(payload.code).trim() || null,
       plan: text(payload.plan),
       expiresAt: text(payload.expires_at),
       days: integer(payload.days),
@@ -300,9 +300,14 @@ export class InferenceClient {
     const payload = parseJsonObject(raw);
 
     if (!response.ok) {
+      // A server may echo a one-time code or a claim secret in its error body.
+      const detail =
+        path === '/v3/redeem' || path === '/creem/result'
+          ? ''
+          : errorDetail(payload, raw, this.apiKey);
       throw new InferenceError(
         'http',
-        `${options.label} failed (HTTP ${response.status})${errorDetail(payload, raw, this.apiKey)}`,
+        `${options.label} failed (HTTP ${response.status})${detail}`,
         {
           status: response.status,
           retryAfterMs: parseRetryAfter(response.headers.get('retry-after')),

@@ -100,3 +100,27 @@ export interface KeyInfo {
   configured: boolean;
   last4: string;
 }
+
+/** Only the non-secret parts of a checkout may cross IPC. */
+export interface PurchaseStatus extends Pick<
+  CheckoutResult,
+  'status' | 'plan' | 'expiresAt' | 'days'
+> {
+  stored: boolean;
+  message?: string;
+}
+
+export type OnlineResult<T> = { success: true; data: T } | { success: false; error: string };
+
+export interface OnlineReplies {
+  'online:key-info': KeyInfo;
+  'online:set-key': KeyStatus;
+  'online:clear-key': KeyInfo;
+  'online:key-status': KeyStatus;
+  'online:models': RemoteModel[];
+  'online:health': ServerHealth;
+  'online:redeem': RedeemOutcome;
+  'online:start-purchase': { checkoutUrl: string };
+  'online:pending-purchase': { product: string } | null;
+  'online:poll-purchase': PurchaseStatus;
+}

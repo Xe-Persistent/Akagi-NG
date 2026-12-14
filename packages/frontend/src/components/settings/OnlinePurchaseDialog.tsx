@@ -10,7 +10,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import type { OnlinePurchaseStatus } from '@/types';
+import type { OnlinePurchaseStatus, OnlineResult } from '@/types';
 
 /** Creem's status flips within seconds of the payment; three seconds is idle enough. */
 const PURCHASE_POLL_MS = 3000;
@@ -30,103 +30,112 @@ interface OnlinePurchaseDialogProps {
   onStored: () => void;
 }
 
-/**
- * The Creem flow from the buyer's side: pick a product, pay in the browser that
- * the main process opens, and wait here while the checkout is polled.
- *
- * Closing the dialog does not abandon the checkout: the main process keeps the
- * claim secret for an hour, so a payment completed in the browser (or while the
- * app was closed) is collected the next time this dialog opens.
- */
+/** A slow request must finish before the next three-second wait begins. */
+export function watchPurchase(
+  onResult: (result: OnlineResult<OnlinePurchaseStatus>) => void,
+  onStored: () => void,
+) {
+  let closed = false;
+  const poll = async () => {
+    const result = await pollPurchaseApi();
+    // A completed write still changes the account if the dialog just closed.
+    if (result.success && result.data.stored) onStored();
+    if (closed) return;
+    onResult(result);
+    if (!result.success || result.data.status === 'pending') {
+      timer = setTimeout(poll, PURCHASE_POLL_MS);
+    }
+  };
+  let timer = setTimeout(poll, PURCHASE_POLL_MS);
+  return () => {
+    closed = true;
+    clearTimeout(timer);
+  };
+}
+
+type Checkout =
+  | { phase: 'loading' | 'starting' }
+  | { phase: 'choose' }
+  | { phase: 'pending'; resumedProduct?: string }
+  | { phase: 'finished'; result: OnlinePurchaseStatus };
+
+/** Closing discards the view. The main process keeps the order for the next visit. */
 export function OnlinePurchaseDialog({ open, onOpenChange, onStored }: OnlinePurchaseDialogProps) {
   const { t } = useTranslation();
-  const [busy, setBusy] = useState(false);
-  const [status, setStatus] = useState<OnlinePurchaseStatus | null>(null);
-  const [resumedProduct, setResumedProduct] = useState<string | null>(null);
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className='sm:max-w-md'>
+        <DialogHeader>
+          <DialogTitle>{t('settings.ot.purchase_title')}</DialogTitle>
+          <DialogDescription>{t('settings.ot.purchase_desc')}</DialogDescription>
+        </DialogHeader>
+        {open && <PurchaseView onStored={onStored} />}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function PurchaseView({ onStored }: Pick<OnlinePurchaseDialogProps, 'onStored'>) {
+  const { t } = useTranslation();
+  const [order, setOrder] = useState<Checkout>({ phase: 'loading' });
   const [error, setError] = useState<string | null>(null);
-
-  /**
-   * A checkout the app opened earlier may already have been paid for. Resuming it
-   * is the only way to collect that key: the claim secret lives in the main
-   * process, and losing it means the buyer has to fall back to the emailed copy.
-   */
-  useEffect(() => {
-    if (!open) return;
-
-    let cancelled = false;
-    void (async () => {
-      const pending = await fetchPendingPurchaseApi();
-      if (cancelled || !pending.success || !pending.data) return;
-      setResumedProduct(pending.data.product);
-      setStatus({ status: 'pending', plan: '', expiresAt: '', days: 0, stored: false });
-    })();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [open]);
-
-  const start = async (product: string) => {
-    setBusy(true);
-    setError(null);
-    const result = await startPurchaseApi(product);
-    setBusy(false);
-    if (!result.success) {
-      setError(result.error ?? '');
-      return;
-    }
-    setResumedProduct(null);
-    setStatus({ status: 'pending', plan: '', expiresAt: '', days: 0, stored: false });
-  };
-
-  const onPolled = useEffectEvent((polled: OnlinePurchaseStatus) => {
-    if (polled.stored) onStored();
-  });
+  const stored = useEffectEvent(onStored);
 
   useEffect(() => {
-    if (!open || status?.status !== 'pending') return;
-
-    let cancelled = false;
-    const timer = setInterval(async () => {
-      const result = await pollPurchaseApi();
-      if (cancelled) return;
-      if (!result.success || !result.data) {
-        // A single failed poll is not a failed purchase: keep waiting.
+    let closed = false;
+    void fetchPendingPurchaseApi().then((pending) => {
+      if (closed) return;
+      if (!pending.success) {
+        setError(pending.error);
         return;
       }
-      setStatus(result.data);
-      if (result.data.stored) onPolled(result.data);
-    }, PURCHASE_POLL_MS);
-
+      setOrder(
+        pending.data
+          ? { phase: 'pending', resumedProduct: pending.data.product }
+          : { phase: 'choose' },
+      );
+    });
     return () => {
-      cancelled = true;
-      clearInterval(timer);
+      closed = true;
     };
-  }, [open, status?.status]);
+  }, []);
 
-  const handleOpenChange = (next: boolean) => {
-    if (!next) {
-      setStatus(null);
-      setResumedProduct(null);
+  useEffect(() => {
+    if (order.phase !== 'pending') return;
+    return watchPurchase((result) => {
+      if (!result.success) {
+        setError(result.error);
+        return;
+      }
       setError(null);
-      setBusy(false);
-    }
-    onOpenChange(next);
-  };
+      if (result.data.status !== 'pending') {
+        setOrder({ phase: 'finished', result: result.data });
+      }
+    }, stored);
+  }, [order.phase]);
 
-  /** The label for the resumed product, which names itself if this build no longer sells it. */
-  const resumedLabel = (() => {
-    const product = PRODUCTS.find((entry) => entry.id === resumedProduct);
-    return product ? t(product.labelKey) : (resumedProduct ?? '');
-  })();
+  async function start(product: string) {
+    setOrder({ phase: 'starting' });
+    setError(null);
+    const result = await startPurchaseApi(product);
+    if (result.success) {
+      setOrder({ phase: 'pending' });
+    } else {
+      setOrder({ phase: 'choose' });
+      setError(result.error);
+    }
+  }
 
   const message = (() => {
-    if (!status) return null;
+    if (order.phase === 'pending') {
+      const id = order.resumedProduct;
+      if (!id) return t('settings.ot.purchase_pending');
+      const product = PRODUCTS.find((entry) => entry.id === id);
+      return t('settings.ot.purchase_resuming', { product: product ? t(product.labelKey) : id });
+    }
+    if (order.phase !== 'finished') return null;
+    const status = order.result;
     switch (status.status) {
-      case 'pending':
-        return resumedProduct
-          ? t('settings.ot.purchase_resuming', { product: resumedLabel })
-          : t('settings.ot.purchase_pending');
       case 'ready':
         return status.stored ? t('settings.ot.purchase_ready') : status.message;
       case 'delivered':
@@ -138,46 +147,38 @@ export function OnlinePurchaseDialog({ open, onOpenChange, onStored }: OnlinePur
       case 'suspended':
         return t('settings.ot.purchase_failed');
       default:
-        return status.message ?? null;
+        return status.message;
     }
   })();
 
   return (
-    <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent className='sm:max-w-md'>
-        <DialogHeader>
-          <DialogTitle>{t('settings.ot.purchase_title')}</DialogTitle>
-          <DialogDescription>{t('settings.ot.purchase_desc')}</DialogDescription>
-        </DialogHeader>
-
-        {status ? (
-          <div className='space-y-2'>
-            {message && <p className='text-sm'>{message}</p>}
-            {status.expiresAt && (
-              <p className='text-xs text-muted-foreground'>
-                {t('settings.ot.expires_at')}: {status.expiresAt}
-              </p>
-            )}
-          </div>
-        ) : (
-          <div className='space-y-2'>
-            <p className='text-sm font-medium'>{t('settings.ot.purchase_choose')}</p>
-            {PRODUCTS.map((product) => (
-              <Button
-                key={product.id}
-                variant='outline'
-                className='w-full justify-start'
-                disabled={busy}
-                onClick={() => void start(product.id)}
-              >
-                {t(product.labelKey)}
-              </Button>
-            ))}
-          </div>
-        )}
-
-        {error && <p className='text-xs wrap-break-word text-destructive'>{error}</p>}
-      </DialogContent>
-    </Dialog>
+    <div className='space-y-2'>
+      {order.phase === 'pending' || order.phase === 'finished' ? (
+        <>
+          <p className='text-sm'>{message}</p>
+          {order.phase === 'finished' && order.result.expiresAt && (
+            <p className='text-xs text-muted-foreground'>
+              {t('settings.ot.expires_at')}: {order.result.expiresAt}
+            </p>
+          )}
+        </>
+      ) : (
+        <>
+          <p className='text-sm font-medium'>{t('settings.ot.purchase_choose')}</p>
+          {PRODUCTS.map((product) => (
+            <Button
+              key={product.id}
+              variant='outline'
+              className='w-full justify-start'
+              disabled={order.phase !== 'choose'}
+              onClick={() => void start(product.id)}
+            >
+              {t(product.labelKey)}
+            </Button>
+          ))}
+        </>
+      )}
+      {error && <p className='text-xs wrap-break-word text-destructive'>{error}</p>}
+    </div>
   );
 }

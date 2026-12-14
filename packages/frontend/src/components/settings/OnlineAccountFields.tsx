@@ -30,9 +30,7 @@ const UNKNOWN = '—';
 
 /** A status value as text, or the placeholder that keeps its line in place. */
 function known(value: string | number | null | undefined): string {
-  if (value === null || value === undefined) return UNKNOWN;
-  const text = String(value);
-  return text === '' ? UNKNOWN : text;
+  return String(value ?? '') || UNKNOWN;
 }
 
 /** The UI shows the budget in seconds; the setting is milliseconds. */
@@ -53,7 +51,17 @@ export function OnlineAccountFields({
   account,
 }: OnlineAccountFieldsProps) {
   const { t } = useTranslation();
-  const { keyStatus, models, health, busy, keyError, healthError, configured, last4 } = account;
+  const {
+    keyStatus,
+    models,
+    health,
+    changingKey,
+    checkingHealth,
+    keyError,
+    healthError,
+    configured,
+    last4,
+  } = account;
   const [redeemOpen, setRedeemOpen] = useState(false);
   const [purchaseOpen, setPurchaseOpen] = useState(false);
   const [timeoutDraft, setTimeoutDraft] = useState<string | null>(null);
@@ -129,6 +137,7 @@ export function OnlineAccountFields({
                 variant='outline'
                 size='2'
                 className='gap-1.5'
+                disabled={changingKey}
                 onClick={() => setRedeemOpen(true)}
               >
                 <Ticket className='h-4 w-4' />
@@ -138,6 +147,7 @@ export function OnlineAccountFields({
                 variant='outline'
                 size='2'
                 className='gap-1.5'
+                disabled={changingKey}
                 onClick={() => setPurchaseOpen(true)}
               >
                 <ShoppingCart className='h-4 w-4' />
@@ -147,7 +157,7 @@ export function OnlineAccountFields({
                 variant='outline'
                 size='2'
                 className='gap-1.5'
-                disabled={busy === 'health'}
+                disabled={checkingHealth}
                 onClick={() => void account.checkHealth()}
               >
                 <Activity className='h-4 w-4' />
@@ -162,7 +172,7 @@ export function OnlineAccountFields({
       <ApiKeyItem
         configured={configured}
         last4={last4}
-        busy={busy === 'key'}
+        busy={changingKey}
         error={keyError}
         onSave={account.saveKey}
         onClear={() => void account.clearKey()}
@@ -181,7 +191,7 @@ export function OnlineAccountFields({
           </span>
           <span>
             {t('settings.ot.usage_today')}:{' '}
-            {keyStatus ? `${keyStatus.usageToday} / ${keyStatus.rpd}` : known(undefined)}
+            {keyStatus ? `${keyStatus.usageToday} / ${keyStatus.rpd}` : UNKNOWN}
           </span>
           <span>
             {t('settings.ot.rpm')}: {known(keyStatus?.rpm)}

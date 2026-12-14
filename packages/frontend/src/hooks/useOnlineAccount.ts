@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import {
   clearKeyApi,
@@ -8,138 +8,125 @@ import {
   fetchOnlineModelsApi,
   saveKeyApi,
 } from '@/api/online';
-import { errorMessage } from '@/lib/error';
-import type { OnlineHealth, OnlineKeyInfo, OnlineKeyStatus, OnlineModel } from '@/types';
+import type {
+  OnlineHealth,
+  OnlineKeyInfo,
+  OnlineKeyStatus,
+  OnlineModel,
+  OnlineResult,
+} from '@/types';
 
-export interface OnlineAccount {
+interface KeyState {
   keyInfo: OnlineKeyInfo | null;
   keyStatus: OnlineKeyStatus | null;
   models: OnlineModel[];
-  health: OnlineHealth | null;
-  busy: 'key' | 'health' | null;
   keyError: string | null;
-  healthError: string | null;
-  /** Unknown until the first read comes back, so the panel never guesses. */
-  configured: boolean;
-  last4: string;
-  reload: () => Promise<void>;
-  /** Resolves to whether the key was stored, so the editor knows to close. */
-  saveKey: (draft: string) => Promise<boolean>;
-  clearKey: () => Promise<void>;
-  checkHealth: () => Promise<void>;
+  changingKey: boolean;
 }
 
-/**
- * The key's plan, its limits and the models it may use. Read while the online
- * model is on, and again after a key changes, which is when any of it can have
- * changed — there is no separate "check" action to press.
- *
- * A stored key can stop working (expired, revoked, rate limited), and this is
- * the only place that would notice: say so instead of leaving the panel looking
- * healthy while every move quietly falls back to the local model.
- */
-export function useOnlineAccount(enabled: boolean): OnlineAccount {
-  const [keyInfo, setKeyInfo] = useState<OnlineKeyInfo | null>(null);
-  const [keyStatus, setKeyStatus] = useState<OnlineKeyStatus | null>(null);
-  const [models, setModels] = useState<OnlineModel[]>([]);
-  const [health, setHealth] = useState<OnlineHealth | null>(null);
-  const [busy, setBusy] = useState<'key' | 'health' | null>(null);
-  const [keyError, setKeyError] = useState<string | null>(null);
-  const [healthError, setHealthError] = useState<string | null>(null);
+const INITIAL: KeyState = {
+  keyInfo: null,
+  keyStatus: null,
+  models: [],
+  keyError: null,
+  changingKey: false,
+};
 
-  const reload = useCallback(async () => {
-    try {
-      const info = await fetchKeyInfoApi();
-      setKeyInfo(info);
-      setKeyError(null);
+/** The suffix is for display only. Two different keys may have the same last four characters. */
+export function accountActions(publish: (snapshot: KeyState) => void) {
+  let state = INITIAL;
+  let revision = 0;
 
-      if (!info.configured) {
-        // A key cleared somewhere else must not leave its plan and limits on
-        // screen, so the fields it fed are emptied rather than kept.
-        setKeyStatus(null);
-        setModels([]);
-        return;
-      }
+  function update(patch: Partial<KeyState>) {
+    state = { ...state, ...patch };
+    publish(state);
+  }
 
-      const [status, list] = await Promise.all([fetchKeyStatusApi(), fetchOnlineModelsApi()]);
-      if (status.success && status.data) setKeyStatus(status.data);
-      if (list.success && list.data) setModels(list.data);
-      if (!status.success) setKeyError(status.error ?? '');
-    } catch (error) {
-      setKeyError(errorMessage(error));
+  async function reload() {
+    // Toggling the panel back on during a save must not reread the old key.
+    if (state.changingKey) return;
+    const request = ++revision;
+    const info = await fetchKeyInfoApi();
+    if (request !== revision) return;
+    if (!info.success) {
+      update({ ...INITIAL, keyError: info.error });
+      return;
     }
-  }, []);
+
+    update({ ...INITIAL, keyInfo: info.data });
+    if (!info.data.configured) return;
+    const [status, models] = await Promise.all([fetchKeyStatusApi(), fetchOnlineModelsApi()]);
+    if (request !== revision) return;
+    update({
+      keyStatus: status.success ? status.data : null,
+      models: models.success ? models.data : [],
+      keyError: !status.success ? status.error : !models.success ? models.error : null,
+    });
+  }
+
+  async function saveKey(draft: string): Promise<boolean> {
+    if (state.changingKey) return false;
+    const request = ++revision;
+    update({ changingKey: true, keyError: null });
+    const result = await saveKeyApi(draft);
+    if (!result.success) {
+      update({ changingKey: false, keyError: result.error });
+      return false;
+    }
+
+    // Validation already returned the new plan and quota.
+    update({
+      ...INITIAL,
+      keyInfo: { configured: true, last4: draft.trim().slice(-4) },
+      keyStatus: result.data,
+    });
+    void fetchOnlineModelsApi().then((models) => {
+      if (request !== revision) return;
+      update(models.success ? { models: models.data } : { keyError: models.error });
+    });
+    return true;
+  }
+
+  async function clearKey() {
+    if (state.changingKey) return;
+    ++revision;
+    update({ changingKey: true, keyError: null });
+    const result = await clearKeyApi();
+    update(
+      result.success
+        ? { ...INITIAL, keyInfo: result.data }
+        : { changingKey: false, keyError: result.error },
+    );
+  }
+
+  return { reload, saveKey, clearKey };
+}
+
+export function useOnlineAccount(enabled: boolean) {
+  const [account, setAccount] = useState(INITIAL);
+  const [actions] = useState(() => accountActions(setAccount));
+  const [health, setHealth] = useState<OnlineResult<OnlineHealth> | 'pending' | null>(null);
 
   useEffect(() => {
-    if (!enabled) return;
-    void reload();
-  }, [enabled, reload]);
+    if (enabled) void actions.reload();
+  }, [enabled, actions]);
 
-  const saveKey = useCallback(
-    async (draft: string) => {
-      setBusy('key');
-      setKeyError(null);
-      try {
-        const result = await saveKeyApi(draft);
-        if (!result.success) {
-          setKeyError(result.error ?? '');
-          return false;
-        }
-        // The old key's models may not be granted by the new one.
-        setModels([]);
-        await reload();
-        return true;
-      } catch (error) {
-        setKeyError(errorMessage(error));
-        return false;
-      } finally {
-        setBusy(null);
-      }
-    },
-    [reload],
-  );
+  async function checkHealth() {
+    setHealth('pending');
+    setHealth(await fetchHealthApi());
+  }
 
-  const clearKey = useCallback(async () => {
-    setKeyError(null);
-    try {
-      setKeyInfo(await clearKeyApi());
-      setKeyStatus(null);
-      setModels([]);
-    } catch (error) {
-      setKeyError(errorMessage(error));
-    }
-  }, []);
-
-  const checkHealth = useCallback(async () => {
-    setBusy('health');
-    setHealthError(null);
-    try {
-      const result = await fetchHealthApi();
-      if (result.success && result.data) {
-        setHealth(result.data);
-      } else {
-        setHealthError(result.error ?? '');
-      }
-    } catch (error) {
-      setHealthError(errorMessage(error));
-    } finally {
-      setBusy(null);
-    }
-  }, []);
-
+  const checked = health === 'pending' ? null : health;
   return {
-    keyInfo,
-    keyStatus,
-    models,
-    health,
-    busy,
-    keyError,
-    healthError,
-    configured: keyInfo?.configured ?? false,
-    last4: keyInfo?.last4 ?? '',
-    reload,
-    saveKey,
-    clearKey,
+    ...account,
+    ...actions,
+    configured: account.keyInfo?.configured ?? false,
+    last4: account.keyInfo?.last4 ?? '',
+    health: checked?.success ? checked.data : null,
+    checkingHealth: health === 'pending',
+    healthError: checked && !checked.success ? checked.error : null,
     checkHealth,
   };
 }
+
+export type OnlineAccount = ReturnType<typeof useOnlineAccount>;

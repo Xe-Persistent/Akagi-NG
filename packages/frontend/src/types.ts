@@ -83,70 +83,17 @@ export interface Settings {
   };
 }
 
-/**
- * Every online IPC answers with the same envelope: a failure is shown in the
- * settings page, so a rejection never reaches an unhandled boundary.
- */
-export interface OnlineResult<T> {
-  success: boolean;
-  data?: T;
-  error?: string;
-}
-
-/** What the renderer may know about the stored key: no key material. */
-export interface OnlineKeyInfo {
-  configured: boolean;
-  last4: string;
-}
-
-/** `GET /v3/key` — the plan and the live limits it carries. */
-export interface OnlineKeyStatus {
-  plan: string;
-  expiresAt: string;
-  usageToday: number;
-  rpd: number;
-  rpm: number;
-  topk: number;
-}
-
-/** `GET /v3/models` — `game` is `4p` or `3p`. */
-export interface OnlineModel {
-  id: string;
-  game: string;
-  description: string;
-}
-
-/** `GET /healthz` — no authentication, so it works before a key is entered. */
-export interface OnlineHealth {
-  status: string;
-  queueDepth: number;
-  workersAlive: boolean;
-}
-
-export interface OnlineRedeemResult {
-  keyLast4: string;
-  plan: string;
-  expiresAt: string;
-  extended: boolean;
-}
-
-/** One poll of a Creem checkout while the buyer pays in the browser. */
-export interface OnlinePurchaseStatus {
-  status:
-    | 'pending'
-    | 'ready'
-    | 'delivered'
-    | 'refunded'
-    | 'cancelled'
-    | 'expired'
-    | 'suspended'
-    | 'unknown';
-  plan: string;
-  expiresAt: string;
-  days: number;
-  stored: boolean;
-  message?: string;
-}
+// Type-only imports keep Electron and credential handling out of the renderer.
+export type {
+  ServerHealth as OnlineHealth,
+  KeyInfo as OnlineKeyInfo,
+  KeyStatus as OnlineKeyStatus,
+  RemoteModel as OnlineModel,
+  PurchaseStatus as OnlinePurchaseStatus,
+  RedeemOutcome as OnlineRedeemResult,
+  OnlineReplies,
+  OnlineResult,
+} from '../../main/src/services/online/types';
 
 type Primitive = string | number | boolean | null | undefined | symbol | bigint;
 

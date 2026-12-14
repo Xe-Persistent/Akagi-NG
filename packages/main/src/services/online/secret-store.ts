@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { accessSync, constants, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 import { safeStorage } from 'electron';
@@ -12,6 +12,7 @@ const logger = createLogger('SecretStore');
 
 const FILE_NAME = 'secrets.json';
 const KEY_NAME = 'online_api_key';
+export const PENDING_SECRET = 'creem_pending_checkout';
 
 let cachedKey: string | null = null;
 
@@ -20,78 +21,94 @@ export function secretsPath(): string {
   return join(getProjectRoot(), 'config', FILE_NAME);
 }
 
-/** DPAPI/Keychain/Secret Service, via Electron. */
-export function isEncryptionAvailable(): boolean {
-  try {
-    return safeStorage.isEncryptionAvailable();
-  } catch {
-    return false;
+function requireEncryption(): void {
+  if (!safeStorage.isEncryptionAvailable()) {
+    throw new Error('Secure credential storage is unavailable on this system');
   }
 }
 
-/**
- * A stored secret, or `''`. A value that cannot be decrypted (another user's
- * profile, a wiped keychain) is treated as absent rather than crashing a game.
- */
+/** Catch known storage failures before spending a one-time code or claim. */
+export function assertCanStoreSecrets(): void {
+  requireEncryption();
+  const path = secretsPath();
+  const existing = readStore();
+  mkdirSync(dirname(path), { recursive: true });
+  accessSync(dirname(path), constants.W_OK);
+  if (existing) accessSync(path, constants.W_OK);
+}
+
+/** Only a missing secret is empty. Management callers need to see storage failures. */
 export function readSecret(name: string): string {
-  const encoded = readStore()[name];
-  if (!encoded) return '';
+  const encoded = readStore()?.[name];
+  if (encoded === undefined) return '';
 
   try {
     return safeStorage.decryptString(Buffer.from(encoded, 'base64'));
-  } catch (error) {
-    logger.error(`Failed to decrypt the stored secret "${name}":`, error);
-    return '';
+  } catch {
+    throw new Error('The stored credential could not be decrypted');
   }
 }
 
-/**
- * Store a secret encrypted. `''` clears it. Throws when the platform has no
- * secure backend, so the caller can say so instead of silently writing
- * plaintext.
- */
-export function writeSecret(name: string, value: string): void {
-  const trimmed = value.trim();
-  if (!trimmed) {
-    clearSecret(name);
-    return;
+/** Apply all changes with a single file replacement. An empty value clears a secret. */
+function updateSecrets(changes: Record<string, string>): void {
+  const store = readStore() ?? {};
+  let changed = false;
+  for (const [name, value] of Object.entries(changes)) {
+    if (value) {
+      requireEncryption();
+      store[name] = safeStorage.encryptString(value).toString('base64');
+    } else if (Object.hasOwn(store, name)) {
+      delete store[name];
+    } else {
+      continue;
+    }
+    changed = true;
   }
-  if (!isEncryptionAvailable()) {
-    throw new Error('Secure credential storage is unavailable on this system');
-  }
+  if (changed) writeStore(store);
+  cachedKey = changes[KEY_NAME] ?? cachedKey;
+}
 
-  const store = readStore();
-  store[name] = safeStorage.encryptString(trimmed).toString('base64');
-  writeStore(store);
+export function writeSecret(name: string, value: string): void {
+  updateSecrets({ [name]: value.trim() });
 }
 
 export function clearSecret(name: string): void {
-  const store = readStore();
-  if (!(name in store)) return;
-  delete store[name];
-  writeStore(store);
+  writeSecret(name, '');
 }
 
-/** The stored key, or `''`, cached because it is read at every decision. */
-export function readApiKey(): string {
-  if (cachedKey !== null) return cachedKey;
+export function readStoredApiKey(): string {
+  // An explicit refresh invalidates the old key even when reading fails.
+  cachedKey = null;
   cachedKey = readSecret(KEY_NAME);
   return cachedKey;
 }
 
+/** Live decisions can still run locally while the credential store is unavailable. */
+export function readApiKey(): string {
+  try {
+    return cachedKey ?? readStoredApiKey();
+  } catch (error) {
+    logger.error('Cannot read the API key. Using the local model.', error);
+    return '';
+  }
+}
+
 export function writeApiKey(key: string): void {
   writeSecret(KEY_NAME, key);
-  cachedKey = key.trim();
 }
 
 export function clearApiKey(): void {
   clearSecret(KEY_NAME);
-  cachedKey = '';
+}
+
+/** The key and the claim that paid for it must change together. */
+export function replaceKeyAndClearCheckout(key: string): void {
+  updateSecrets({ [KEY_NAME]: key.trim(), [PENDING_SECRET]: '' });
 }
 
 /** What the renderer may see: whether a key exists and its last four characters. */
 export function readKeyInfo(): KeyInfo {
-  const key = readApiKey();
+  const key = readStoredApiKey();
   return { configured: key.length > 0, last4: key.slice(-4) };
 }
 
@@ -100,20 +117,31 @@ export function resetSecretCache(): void {
   cachedKey = null;
 }
 
-function readStore(): Record<string, string> {
-  const path = secretsPath();
-  if (!existsSync(path)) return {};
+function isSecretStore(value: unknown): value is Record<string, string> {
+  return (
+    isRecord(value) &&
+    Object.values(value).every((item) => typeof item === 'string' && item.length > 0)
+  );
+}
+
+function readStore(): Record<string, string> | undefined {
+  let raw: string;
   try {
-    const parsed: unknown = JSON.parse(readFileSync(path, 'utf8'));
-    if (!isRecord(parsed)) return {};
-    const entries = Object.entries(parsed).filter(
-      (entry): entry is [string, string] => typeof entry[1] === 'string',
-    );
-    return Object.fromEntries(entries);
+    raw = readFileSync(secretsPath(), 'utf8');
   } catch (error) {
-    logger.error('Ignoring an unreadable secret store:', error);
-    return {};
+    if (isRecord(error) && error.code === 'ENOENT') return undefined;
+    throw error;
   }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    // JSON.parse errors can include a fragment of the file.
+    throw new Error('The credential store contains invalid JSON');
+  }
+  if (!isSecretStore(parsed)) throw new Error('The credential store contains invalid entries');
+  return parsed;
 }
 
 function writeStore(store: Record<string, string>): void {

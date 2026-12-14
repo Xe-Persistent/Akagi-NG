@@ -46,6 +46,7 @@ export function ApiKeyItem({ configured, last4, busy, error, onSave, onClear }: 
   const [editing, setEditing] = useState(false);
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
 
+  const showEditor = showsKeyEditor(configured, editing);
   const save = async () => {
     if (await onSave(draft)) {
       setDraft('');
@@ -104,7 +105,13 @@ export function ApiKeyItem({ configured, last4, busy, error, onSave, onClear }: 
         {t('settings.ot.key_last4', { last4 })}
       </span>
       <div className='flex items-center gap-1'>
-        <Button variant='ghost' size='2' className='gap-1.5' onClick={() => setEditing(true)}>
+        <Button
+          variant='ghost'
+          size='2'
+          className='gap-1.5'
+          disabled={busy}
+          onClick={() => setEditing(true)}
+        >
           <Pencil className='h-4 w-4' />
           {t('settings.ot.replace_key')}
         </Button>
@@ -112,6 +119,7 @@ export function ApiKeyItem({ configured, last4, busy, error, onSave, onClear }: 
           variant='ghost'
           size='2'
           className='gap-1.5 text-destructive'
+          disabled={busy}
           onClick={() => setConfirmClearOpen(true)}
         >
           <Trash2 className='h-4 w-4' />
@@ -126,7 +134,7 @@ export function ApiKeyItem({ configured, last4, busy, error, onSave, onClear }: 
       <SettingsItem
         label={t('settings.ot.api_key')}
         description={
-          showsKeyEditor(configured, editing)
+          showEditor
             ? configured
               ? // Replacing: say what is stored now, so it is clear the save
                 // overwrites it instead of adding a second key.
@@ -137,7 +145,7 @@ export function ApiKeyItem({ configured, last4, busy, error, onSave, onClear }: 
               undefined
         }
       >
-        {showsKeyEditor(configured, editing) ? renderEditor() : renderSummary()}
+        {showEditor ? renderEditor() : renderSummary()}
         {error && <p className='mt-1 text-xs wrap-break-word text-destructive'>{error}</p>}
       </SettingsItem>
 

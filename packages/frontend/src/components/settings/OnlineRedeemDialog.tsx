@@ -12,6 +12,7 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
+import type { OnlineRedeemResult, OnlineResult } from '@/types';
 
 interface OnlineRedeemDialogProps {
   open: boolean;
@@ -24,15 +25,6 @@ interface OnlineRedeemDialogProps {
   /** Called once a key was minted or extended, so the caller can refresh. */
   onStored: () => void;
 }
-
-/** What a submit attempt can end in: a stored key, or the reason it is not. */
-interface RedeemState {
-  /** `null` until something was redeemed; a renewal has no new key to store. */
-  done: null | { extended: boolean; last4: string; until: string };
-  error: string | null;
-}
-
-const INITIAL: RedeemState = { done: null, error: null };
 
 /**
  * Exchanges a purchase code for a key — or for more time on the key already
@@ -88,27 +80,24 @@ function RedeemForm({ configured, last4, expiresAt, onStored }: RedeemFormProps)
   const renewing = configured && renew;
 
   const [state, submit, isPending] = useActionState(
-    async (_previous: RedeemState, form: FormData): Promise<RedeemState> => {
+    async (_previous: OnlineResult<OnlineRedeemResult> | null, form: FormData) => {
       const field = (name: string): string => {
         const value = form.get(name);
         return typeof value === 'string' ? value : '';
       };
       const result = await redeemApi(field('code'), field('email'), form.get('renew') === 'on');
-      if (!result.success || !result.data) {
-        return { done: null, error: result.error ?? '' };
-      }
-      const { extended, keyLast4, expiresAt: until } = result.data;
-      onStored();
-      return { done: { extended, last4: keyLast4, until }, error: null };
+      if (result.success) onStored();
+      return result;
     },
-    INITIAL,
+    null,
   );
 
-  if (state.done) {
+  if (state?.success) {
+    const { extended, keyLast4, expiresAt: until } = state.data;
     return (
       <p className='text-sm'>
-        {state.done.extended
-          ? t('settings.ot.redeemed_extended', { last4: state.done.last4, until: state.done.until })
+        {extended
+          ? t('settings.ot.redeemed_extended', { last4: keyLast4, until })
           : t('settings.ot.redeem_done')}
       </p>
     );
@@ -158,7 +147,7 @@ function RedeemForm({ configured, last4, expiresAt, onStored }: RedeemFormProps)
         </>
       )}
 
-      {state.error && <p className='text-xs wrap-break-word text-destructive'>{state.error}</p>}
+      {state && <p className='text-xs wrap-break-word text-destructive'>{state.error}</p>}
       <Button type='submit' className='w-full' disabled={isPending}>
         {t('settings.ot.redeem_submit')}
       </Button>

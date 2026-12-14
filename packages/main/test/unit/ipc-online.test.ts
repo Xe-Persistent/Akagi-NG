@@ -8,17 +8,13 @@
  * `fetch` is replaced at the boundary, so the client, the request shapes and the
  * error text are all the production ones.
  */
+import { readFileSync, writeFileSync } from 'node:fs';
+
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { registerOnlineHandlers } from '../../src/app/ipc/online.js';
-import type { EngineService } from '../../src/services/engine/engine-service.js';
-import {
-  clearApiKey,
-  clearSecret,
-  readApiKey,
-  writeApiKey,
-} from '../../src/services/online/secret-store.js';
-import type { KeyStatus, RemoteModel, ServerHealth } from '../../src/services/online/types.js';
+import { readApiKey, secretsPath, writeApiKey } from '../../src/services/online/secret-store.js';
+import type { KeyStatus, OnlineReplies, OnlineResult } from '../../src/services/online/types.js';
 import {
   invokeIpc,
   openedExternal,
@@ -26,7 +22,7 @@ import {
   resetOpenedExternal,
   safeStorage,
 } from '../electron-stub.js';
-import { useTempProjectRootForFile } from '../project-root.js';
+import { useTempProjectRoot } from '../project-root.js';
 
 const KEY = 'sk-live-0123456789abcdef';
 const BASE = 'https://mjapi.shinkuan.me';
@@ -50,11 +46,8 @@ const KEY_STATUS: KeyStatus = {
   topk: 5,
 };
 
-/** What a failure the settings page may show as-is looks like. */
-interface OnlineResult<T> {
-  success: boolean;
-  data?: T;
-  error?: string;
+function invoke<C extends keyof OnlineReplies>(channel: C, ...args: unknown[]) {
+  return invokeIpc<OnlineResult<OnlineReplies[C]>>(channel, { id: 1 }, ...args);
 }
 
 interface Route {
@@ -99,12 +92,11 @@ function stubFetch(routes: Record<string, Route | (() => Route)>) {
 }
 
 function stubEngine() {
-  const engine = { refreshInferenceSource: vi.fn() };
-  return engine as unknown as EngineService & typeof engine;
+  return { refreshInferenceSource: vi.fn() };
 }
 
 describe('the online IPC surface', () => {
-  useTempProjectRootForFile('akagi-ipc-online');
+  useTempProjectRoot('akagi-ipc-online');
 
   let engine: ReturnType<typeof stubEngine>;
 
@@ -118,26 +110,45 @@ describe('the online IPC surface', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
-    clearApiKey();
-    // A stored checkout outlives the manager that wrote it, so it goes too.
-    clearSecret('creem_pending_checkout');
+  });
+
+  it('reports a damaged store without overwriting it or spending a code', async () => {
+    const calls = stubFetch({});
+    const damaged = '{"online_api_key":unfinished';
+    writeFileSync(secretsPath(), damaged);
+    const replies = [
+      await invoke('online:key-info'),
+      await invoke('online:pending-purchase'),
+      await invoke('online:clear-key'),
+      await invoke('online:set-key', KEY),
+      await invoke('online:redeem', 'CODE-1'),
+    ];
+    for (const reply of replies) {
+      expect(reply).toEqual({
+        success: false,
+        error: 'The credential store contains invalid JSON',
+      });
+    }
+    expect(readFileSync(secretsPath(), 'utf8')).toBe(damaged);
+    expect(calls).toEqual([]);
+    expect(engine.refreshInferenceSource).not.toHaveBeenCalled();
   });
 
   it('reports only whether a key exists and its last four characters', async () => {
-    const before = await invokeIpc('online:key-info', { id: 1 });
-    expect(before).toEqual({ configured: false, last4: '' });
+    const before = await invoke('online:key-info');
+    expect(before).toEqual({ success: true, data: { configured: false, last4: '' } });
 
     writeApiKey(KEY);
-    const after = await invokeIpc<{ configured: boolean; last4: string }>('online:key-info');
+    const after = await invoke('online:key-info');
 
-    expect(after).toEqual({ configured: true, last4: 'cdef' });
+    expect(after).toEqual({ success: true, data: { configured: true, last4: 'cdef' } });
     expect(JSON.stringify(after)).not.toContain(KEY);
   });
 
   describe('storing a key', () => {
     it('refuses anything that is not text', async () => {
       for (const value of ['', '   ', null, 42]) {
-        const result = await invokeIpc<OnlineResult<KeyStatus>>('online:set-key', { id: 1 }, value);
+        const result = await invoke('online:set-key', value);
         expect(result).toEqual({ success: false, error: 'The API key is empty' });
       }
       expect(readApiKey()).toBe('');
@@ -146,10 +157,12 @@ describe('the online IPC surface', () => {
     it('refuses to store a key when the platform has no secure storage', async () => {
       vi.spyOn(safeStorage, 'isEncryptionAvailable').mockReturnValue(false);
 
-      const result = await invokeIpc<OnlineResult<KeyStatus>>('online:set-key', { id: 1 }, KEY);
+      const result = await invoke('online:set-key', KEY);
 
-      expect(result.success).toBe(false);
-      expect(result.error).toMatch(/Secure credential storage is unavailable/);
+      expect(result).toMatchObject({
+        success: false,
+        error: expect.stringMatching(/Secure credential storage is unavailable/),
+      });
       expect(readApiKey()).toBe('');
     });
 
@@ -157,7 +170,7 @@ describe('the online IPC surface', () => {
       const calls = stubFetch({ '/v3/key': { body: KEY_STATUS_WIRE } });
       writeApiKey('');
 
-      const result = await invokeIpc<OnlineResult<KeyStatus>>('online:set-key', { id: 1 }, KEY);
+      const result = await invoke('online:set-key', KEY);
 
       expect(result).toEqual({ success: true, data: KEY_STATUS });
       expect(calls[0]!.url).toBe(`${BASE}/v3/key`);
@@ -170,10 +183,12 @@ describe('the online IPC surface', () => {
       stubFetch({ '/v3/key': { status: 401, body: { error: 'invalid key' } } });
       writeApiKey('sk-old');
 
-      const result = await invokeIpc<OnlineResult<KeyStatus>>('online:set-key', { id: 1 }, KEY);
+      const result = await invoke('online:set-key', KEY);
 
-      expect(result).toMatchObject({ success: false });
-      expect(result.error).toMatch(/Reading the key status failed|key status failed/);
+      expect(result).toMatchObject({
+        success: false,
+        error: expect.stringMatching(/Reading the key status failed|key status failed/),
+      });
       expect(readApiKey()).toBe('sk-old');
       expect(engine.refreshInferenceSource).not.toHaveBeenCalled();
     });
@@ -182,9 +197,9 @@ describe('the online IPC surface', () => {
   it('clears the key, its checkout and the answering source together', async () => {
     writeApiKey(KEY);
 
-    const result = await invokeIpc('online:clear-key');
+    const result = await invoke('online:clear-key');
 
-    expect(result).toEqual({ configured: false, last4: '' });
+    expect(result).toEqual({ success: true, data: { configured: false, last4: '' } });
     expect(readApiKey()).toBe('');
     expect(engine.refreshInferenceSource).toHaveBeenCalledTimes(1);
   });
@@ -193,7 +208,7 @@ describe('the online IPC surface', () => {
     const calls = stubFetch({ '/v3/key': { body: KEY_STATUS_WIRE } });
     writeApiKey(KEY);
 
-    const result = await invokeIpc<OnlineResult<KeyStatus>>('online:key-status');
+    const result = await invoke('online:key-status');
 
     expect(result).toEqual({ success: true, data: KEY_STATUS });
     expect(calls[0]!.method).toBe('GET');
@@ -207,10 +222,13 @@ describe('the online IPC surface', () => {
     });
     writeApiKey(KEY);
 
-    const result = await invokeIpc<OnlineResult<RemoteModel[]>>('online:models');
+    const result = await invoke('online:models');
 
     // A row without an id is not addressable, so it is dropped rather than listed.
-    expect(result.data).toEqual([{ id: 'mjot-4p', game: '4p', description: 'default' }]);
+    expect(result).toEqual({
+      success: true,
+      data: [{ id: 'mjot-4p', game: '4p', description: 'default' }],
+    });
   });
 
   it('reports the service health without sending a key', async () => {
@@ -221,7 +239,7 @@ describe('the online IPC surface', () => {
     });
     writeApiKey(KEY);
 
-    const result = await invokeIpc<OnlineResult<ServerHealth>>('online:health');
+    const result = await invoke('online:health');
 
     expect(result).toEqual({
       success: true,
@@ -231,10 +249,61 @@ describe('the online IPC surface', () => {
   });
 
   describe('redeeming a code', () => {
+    it('allows only one key writer while redeeming a one-time code', async () => {
+      const calls = stubFetch({
+        '/v3/redeem': { body: { key: KEY, plan: 'pro' } },
+        '/v3/key': { body: KEY_STATUS_WIRE },
+      });
+      const [redeemed, ...conflicts] = await Promise.all([
+        invoke('online:redeem', 'CODE-1'),
+        invoke('online:redeem', 'CODE-2'),
+        invoke('online:set-key', 'other-key'),
+        invoke('online:clear-key'),
+        invoke('online:poll-purchase'),
+      ]);
+      expect(redeemed).toMatchObject({ success: true, data: { keyLast4: 'cdef' } });
+      for (const reply of conflicts) {
+        expect(reply).toEqual({
+          success: false,
+          error: 'An API key change is already in progress',
+        });
+      }
+      expect(calls.map((call) => new URL(call.url).pathname)).toEqual(['/v3/redeem', '/v3/key']);
+      expect(readApiKey()).toBe(KEY);
+      expect(await invoke('online:clear-key')).toMatchObject({ success: true });
+    });
+
     it('refuses an empty code', async () => {
-      const result = await invokeIpc<OnlineResult<unknown>>('online:redeem', { id: 1 }, '  ');
+      const result = await invoke('online:redeem', '  ');
 
       expect(result).toEqual({ success: false, error: 'The code is empty' });
+    });
+
+    it('does not spend a code when the new key could not be encrypted', async () => {
+      vi.spyOn(safeStorage, 'isEncryptionAvailable').mockReturnValue(false);
+      const calls = stubFetch({});
+      expect(await invoke('online:redeem', 'CODE')).toMatchObject({ success: false });
+      expect(calls).toEqual([]);
+    });
+
+    it('rejects an ambiguous renewal flag before sending the code', async () => {
+      const calls = stubFetch({});
+      expect(await invoke('online:redeem', 'CODE', '', 'true')).toMatchObject({ success: false });
+      expect(calls).toEqual([]);
+    });
+
+    it('keeps the current key on an empty redemption response', async () => {
+      writeApiKey(KEY);
+      stubFetch({ '/v3/redeem': { body: { key: '    ' } } });
+      expect(await invoke('online:redeem', 'CODE')).toMatchObject({ success: false });
+      expect(readApiKey()).toBe(KEY);
+    });
+
+    it('does not forward echoed renewal credentials in an error', async () => {
+      writeApiKey(KEY);
+      stubFetch({ '/v3/redeem': { status: 400, body: { error: `bad CODE for ${KEY}` } } });
+      const result = await invoke('online:redeem', 'CODE', '', true);
+      expect(result).toEqual({ success: false, error: 'redeem failed (HTTP 400)' });
     });
 
     it('stores a minted key and reports the plan the server confirms', async () => {
@@ -245,14 +314,12 @@ describe('the online IPC surface', () => {
         '/v3/key': { body: { ...KEY_STATUS_WIRE, plan: 'pro-yearly', expires_at: '2028-01-01' } },
       });
 
-      const result = await invokeIpc<OnlineResult<Record<string, unknown>>>(
-        'online:redeem',
-        { id: 1 },
-        'CODE-1',
-        'buyer@example.test',
-      );
+      const result = await invoke('online:redeem', 'CODE-1', 'buyer@example.test');
 
-      expect(result.data).toMatchObject({ keyLast4: '1234', plan: 'pro-yearly' });
+      expect(result).toMatchObject({
+        success: true,
+        data: { keyLast4: '1234', plan: 'pro-yearly' },
+      });
       expect(JSON.stringify(result)).not.toContain('sk-minted-1234');
       expect(readApiKey()).toBe('sk-minted-1234');
       expect(engine.refreshInferenceSource).toHaveBeenCalledTimes(1);
@@ -267,15 +334,13 @@ describe('the online IPC surface', () => {
         '/v3/key': () => (served++ === 0 ? { status: 500, body: {} } : { body: {} }),
       });
 
-      const result = await invokeIpc<OnlineResult<Record<string, unknown>>>(
-        'online:redeem',
-        { id: 1 },
-        'CODE-1',
-      );
+      const result = await invoke('online:redeem', 'CODE-1');
 
       // The code is already spent, so a failed status call must not undo the redeem.
-      expect(result.success).toBe(true);
-      expect(result.data).toMatchObject({ plan: 'pro', expiresAt: '2028-05-05' });
+      expect(result).toMatchObject({
+        success: true,
+        data: { plan: 'pro', expiresAt: '2028-05-05' },
+      });
     });
 
     it('treats a renewal as an extension of the key it already holds', async () => {
@@ -293,16 +358,13 @@ describe('the online IPC surface', () => {
       });
       writeApiKey(KEY);
 
-      const result = await invokeIpc<OnlineResult<Record<string, unknown>>>(
-        'online:redeem',
-        { id: 1 },
-        'RENEW-1',
-        '',
-        true,
-      );
+      const result = await invoke('online:redeem', 'RENEW-1', '', true);
 
       expect(calls[0]!.body).toEqual({ code: 'RENEW-1', renew_key: KEY });
-      expect(result.data).toMatchObject({ extended: true, expiresAt: '2029-01-01' });
+      expect(result).toMatchObject({
+        success: true,
+        data: { extended: true, expiresAt: '2029-01-01' },
+      });
       // A renewal returns no key, so the stored one has to survive untouched.
       expect(readApiKey()).toBe(KEY);
     });
@@ -310,13 +372,7 @@ describe('the online IPC surface', () => {
     it('refuses to renew when there is no key to extend', async () => {
       stubFetch({});
 
-      const result = await invokeIpc<OnlineResult<unknown>>(
-        'online:redeem',
-        { id: 1 },
-        'RENEW-1',
-        '',
-        true,
-      );
+      const result = await invoke('online:redeem', 'RENEW-1', '', true);
 
       expect(result).toEqual({ success: false, error: 'There is no stored key to renew' });
     });
@@ -324,7 +380,7 @@ describe('the online IPC surface', () => {
     it('refuses a reply that carries neither a key nor an extension', async () => {
       stubFetch({ '/v3/redeem': { body: { key: null, extended: false } } });
 
-      const result = await invokeIpc<OnlineResult<unknown>>('online:redeem', { id: 1 }, 'CODE-1');
+      const result = await invoke('online:redeem', 'CODE-1');
 
       expect(result).toEqual({
         success: false,
@@ -342,7 +398,7 @@ describe('the online IPC surface', () => {
     };
 
     it('refuses an empty product', async () => {
-      const result = await invokeIpc<OnlineResult<unknown>>('online:start-purchase', { id: 1 }, '');
+      const result = await invoke('online:start-purchase', '');
 
       expect(result).toEqual({ success: false, error: 'Unknown product' });
     });
@@ -350,24 +406,20 @@ describe('the online IPC surface', () => {
     it('opens the checkout link and remembers it', async () => {
       const calls = stubFetch({ '/creem/create-checkout': { body: CHECKOUT } });
 
-      const started = await invokeIpc<OnlineResult<{ checkoutUrl: string }>>(
-        'online:start-purchase',
-        { id: 1 },
-        'pro-30',
-      );
+      const started = await invoke('online:start-purchase', 'pro-30');
 
       expect(started).toEqual({ success: true, data: { checkoutUrl: CHECKOUT.checkout_url } });
       expect(calls[0]!.body).toEqual({ product: 'pro-30', redeem: true });
       expect(openedExternal).toEqual([CHECKOUT.checkout_url]);
 
-      expect(await invokeIpc('online:pending-purchase')).toEqual({
+      expect(await invoke('online:pending-purchase')).toEqual({
         success: true,
         data: { product: 'pro-30' },
       });
     });
 
     it('says there is nothing pending when no checkout was started', async () => {
-      expect(await invokeIpc('online:pending-purchase')).toEqual({ success: true, data: null });
+      expect(await invoke('online:pending-purchase')).toEqual({ success: true, data: null });
     });
 
     it('reports a poll that is still waiting without touching the source', async () => {
@@ -375,11 +427,11 @@ describe('the online IPC surface', () => {
         '/creem/create-checkout': { body: CHECKOUT },
         '/creem/result': { body: { status: 'pending', plan: 'pro', days: 30 } },
       });
-      await invokeIpc('online:start-purchase', { id: 1 }, 'pro-30');
+      await invoke('online:start-purchase', 'pro-30');
 
-      const polled = await invokeIpc<OnlineResult<Record<string, unknown>>>('online:poll-purchase');
+      const polled = await invoke('online:poll-purchase');
 
-      expect(polled.data).toMatchObject({ status: 'pending', stored: false });
+      expect(polled).toMatchObject({ success: true, data: { status: 'pending', stored: false } });
       expect(engine.refreshInferenceSource).not.toHaveBeenCalled();
     });
 
@@ -396,32 +448,50 @@ describe('the online IPC surface', () => {
           },
         },
       });
-      await invokeIpc('online:start-purchase', { id: 1 }, 'pro-30');
+      await invoke('online:start-purchase', 'pro-30');
 
-      const polled = await invokeIpc<OnlineResult<Record<string, unknown>>>('online:poll-purchase');
+      const polled = await invoke('online:poll-purchase');
 
-      expect(polled.data).toMatchObject({ status: 'ready', stored: true });
+      expect(polled).toMatchObject({ success: true, data: { status: 'ready', stored: true } });
       expect(readApiKey()).toBe('sk-bought-9999');
       expect(engine.refreshInferenceSource).toHaveBeenCalledTimes(1);
     });
 
     it('says so when there is no checkout to poll', async () => {
-      const result = await invokeIpc<OnlineResult<Record<string, unknown>>>('online:poll-purchase');
+      const result = await invoke('online:poll-purchase');
 
-      expect(result.data).toMatchObject({ status: 'unknown', message: 'No purchase in progress' });
+      expect(result).toMatchObject({
+        success: true,
+        data: { status: 'unknown', message: 'No purchase in progress' },
+      });
+    });
+
+    it('does not allow a late poll to restore the key after clear', async () => {
+      stubFetch({ '/creem/create-checkout': { body: CHECKOUT } });
+      await invoke('online:start-purchase', 'pro-30');
+      const response = Promise.withResolvers<Response>();
+      const fetch = vi.fn(() => response.promise);
+      vi.stubGlobal('fetch', fetch);
+      const pending = invoke('online:poll-purchase');
+      const conflict = await invoke('online:redeem', 'CODE-1');
+      expect(conflict).toMatchObject({ success: false });
+      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(await invoke('online:clear-key')).toMatchObject({ success: true });
+      response.resolve(Response.json({ status: 'ready', key: KEY }));
+      expect(await pending).toMatchObject({ success: true, data: { stored: false } });
+      expect(readApiKey()).toBe('');
+      expect(engine.refreshInferenceSource).toHaveBeenCalledTimes(1);
     });
 
     it('shapes a service failure into something the dialog can show', async () => {
       stubFetch({ '/creem/create-checkout': { status: 503, body: { error: 'maintenance' } } });
 
-      const result = await invokeIpc<OnlineResult<unknown>>(
-        'online:start-purchase',
-        { id: 1 },
-        'pro-30',
-      );
+      const result = await invoke('online:start-purchase', 'pro-30');
 
-      expect(result.success).toBe(false);
-      expect(result.error).toMatch(/checkout failed \(HTTP 503\): maintenance/);
+      expect(result).toMatchObject({
+        success: false,
+        error: expect.stringMatching(/checkout failed \(HTTP 503\): maintenance/),
+      });
     });
   });
 });

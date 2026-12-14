@@ -3,13 +3,18 @@ import { shell } from 'electron';
 import { createLogger } from '../../logging/index.js';
 import { isRecord } from '../../shared/utils.js';
 import { InferenceClient, isCreemUrl } from './inference-client.js';
-import { clearSecret, readSecret, writeApiKey, writeSecret } from './secret-store.js';
-import type { CheckoutState } from './types.js';
+import {
+  assertCanStoreSecrets,
+  clearSecret,
+  PENDING_SECRET,
+  readSecret,
+  replaceKeyAndClearCheckout,
+  writeSecret,
+} from './secret-store.js';
+import type { PurchaseStatus } from './types.js';
 
 const logger = createLogger('Online');
 
-/** The secret the pending checkout is kept under, so a restart can resume it. */
-const PENDING_SECRET = 'creem_pending_checkout';
 /** A checkout older than this is abandoned; Creem sessions do not last longer. */
 const PENDING_MAX_AGE_MS = 60 * 60 * 1000;
 
@@ -32,21 +37,22 @@ interface PendingCheckout {
   startedAt: number;
 }
 
-/** What the purchase dialog shows while it polls. */
-interface PurchaseStatus {
-  status: CheckoutState;
-  plan: string;
-  expiresAt: string;
-  days: number;
-  /** True when this poll turned the purchase into a stored key. */
-  stored: boolean;
-  message?: string;
+interface ClaimedPurchase {
+  key: string;
+  status: PurchaseStatus;
 }
 
+/** One in-memory session per checkout, including a key waiting for a local write. */
+interface CheckoutSession {
+  order: PendingCheckout;
+  polling?: Promise<PurchaseStatus>;
+  claimed?: ClaimedPurchase;
+}
+
+type CheckoutClient = Pick<InferenceClient, 'createCheckout' | 'checkoutResult' | 'redeem'>;
+
 interface PurchaseManagerDeps {
-  /** The fixed official endpoint, read at every call. */
-  getBaseUrl: () => string;
-  createClient?: (baseUrl: string) => InferenceClient;
+  createClient?: () => CheckoutClient;
   openExternal?: (url: string) => Promise<void>;
   now?: () => number;
 }
@@ -61,24 +67,26 @@ interface PurchaseManagerDeps {
  * itself, so no code stays unspent.
  */
 export class PurchaseManager {
-  private readonly getBaseUrl: () => string;
-  private readonly createClient: (baseUrl: string) => InferenceClient;
+  private readonly createClient: () => CheckoutClient;
   private readonly openExternal: (url: string) => Promise<void>;
   private readonly now: () => number;
 
-  private pending: PendingCheckout | null = null;
+  private pending: CheckoutSession | null = null;
+  private startRevision = 0;
 
-  public constructor(deps: PurchaseManagerDeps) {
-    this.getBaseUrl = deps.getBaseUrl;
-    this.createClient =
-      deps.createClient ?? ((baseUrl) => new InferenceClient({ apiKey: '', baseUrl }));
+  public constructor(deps: PurchaseManagerDeps = {}) {
+    this.createClient = deps.createClient ?? (() => new InferenceClient({ apiKey: '' }));
     this.openExternal = deps.openExternal ?? ((url) => shell.openExternal(url));
     this.now = deps.now ?? Date.now;
   }
 
+  public get isPolling(): boolean {
+    return this.pending?.polling !== undefined;
+  }
+
   /** The product a checkout is in progress for, for labelling the dialog. */
   public get pendingProduct(): string | null {
-    return this.loadPending()?.product ?? null;
+    return this.loadPending()?.order.product ?? null;
   }
 
   /**
@@ -90,138 +98,160 @@ export class PurchaseManager {
     const definition = CREEM_PRODUCTS.find((entry) => entry.id === product);
     if (!definition) throw new Error(`Unknown product: ${product}`);
 
-    const client = this.createClient(this.getBaseUrl());
-    const created = await client.createCheckout(definition.id, definition.days !== null);
+    assertCanStoreSecrets();
+    const revision = ++this.startRevision;
+    const created = await this.createClient().createCheckout(
+      definition.id,
+      definition.days !== null,
+    );
+    if (revision !== this.startRevision) throw new Error('Checkout creation was cancelled');
+    if (!isCreemUrl(created.checkoutUrl)) {
+      throw new Error('The checkout link is not a Creem address; it was not opened');
+    }
 
-    this.storePending({
+    const order = {
       checkoutId: created.checkoutId,
       claimSecret: created.claimSecret,
       product: definition.id,
       startedAt: this.now(),
-    });
+    };
+    writeSecret(PENDING_SECRET, JSON.stringify(order));
+    this.pending = { order };
     logger.info(`Creem checkout started for ${definition.id}`);
 
-    if (!isCreemUrl(created.checkoutUrl)) {
-      throw new Error('The checkout link is not a Creem address; it was not opened');
-    }
     await this.openExternal(created.checkoutUrl);
     return { checkoutUrl: created.checkoutUrl };
   }
 
-  /**
-   * One poll. A purchase becomes `ready` once; the key is stored here and the
-   * pending entry dropped, so polling again cannot spend the claim twice.
-   */
+  /** All callers share one request, including any follow-up redemption. */
   public async poll(): Promise<PurchaseStatus> {
-    const pending = this.loadPending();
-    if (!pending) {
-      return { ...emptyStatus('unknown'), message: 'No purchase in progress' };
+    const session = this.loadPending();
+    if (!session) return noPurchase();
+    session.polling ??= this.collect(session).finally(() => {
+      session.polling = undefined;
+    });
+    return session.polling;
+  }
+
+  private async collect(session: CheckoutSession): Promise<PurchaseStatus> {
+    if (session.claimed) return this.saveClaim(session.claimed);
+
+    assertCanStoreSecrets();
+    const client = this.createClient();
+    const { checkoutId, claimSecret } = session.order;
+    const result = await client.checkoutResult(checkoutId, claimSecret);
+    if (this.loadPending() !== session) return noPurchase();
+
+    const { status, plan, expiresAt, days } = result;
+    const summary = { status, plan, expiresAt, days, stored: false };
+    switch (status) {
+      case 'delivered':
+      case 'refunded':
+      case 'cancelled':
+      case 'expired':
+      case 'suspended':
+        this.clearPending();
+        return summary;
+      case 'ready':
+        break;
+      default:
+        // A new or malformed status is not proof that the claim has expired.
+        return { ...summary, status: 'pending' };
     }
 
-    const client = this.createClient(this.getBaseUrl());
-    const result = await client.checkoutResult(pending.checkoutId, pending.claimSecret);
-
-    if (result.status !== 'ready') {
-      if (result.status !== 'pending') this.clearPending();
-      return {
-        status: result.status,
-        plan: result.plan,
-        expiresAt: result.expiresAt,
-        days: result.days,
-        stored: false,
-      };
-    }
-
-    // A one-time purchase created with `redeem: true` carries the key; an older
-    // server ignoring the flag carries a code instead. Accept whichever arrives
-    // rather than trusting the flag that was sent.
+    // Older servers may return a redeemable code instead of the key itself.
     let key = result.key;
     if (!key && result.code) {
       key = (await client.redeem(result.code)).key;
+      if (this.loadPending() !== session) return noPurchase();
     }
 
     if (!key) {
       this.clearPending();
       return {
-        status: result.status,
-        plan: result.plan,
-        expiresAt: result.expiresAt,
-        days: result.days,
-        stored: false,
+        ...summary,
         message: 'The purchase is complete but no key was returned; check your email',
       };
     }
 
-    writeApiKey(key);
-    this.clearPending();
+    // The server may issue this key only once. Retry a failed write locally.
+    session.claimed = { key, status: summary };
+    return this.saveClaim(session.claimed);
+  }
+
+  private saveClaim({ key, status }: ClaimedPurchase): PurchaseStatus {
+    replaceKeyAndClearCheckout(key);
+    this.pending = null;
     logger.info('Purchase complete. The API key is stored.');
-    return {
-      status: result.status,
-      plan: result.plan,
-      expiresAt: result.expiresAt,
-      days: result.days,
-      stored: true,
-    };
+    return { ...status, stored: true };
   }
 
-  /** Abandon the checkout in progress; the stored key is about to be cleared. */
   public cancel(): void {
+    this.startRevision++;
     this.clearPending();
   }
 
-  private loadPending(): PendingCheckout | null {
-    if (this.pending) return this.pending;
-
-    const raw = readSecret(PENDING_SECRET);
-    if (!raw) return null;
-
-    try {
-      const parsed: unknown = JSON.parse(raw);
-      if (!isPendingCheckout(parsed)) {
-        this.clearPending();
-        return null;
-      }
-      if (this.now() - parsed.startedAt > PENDING_MAX_AGE_MS) {
-        this.clearPending();
-        return null;
-      }
-      // Rebuilt field by field so a stray key in the file never comes back out
-      // of `storePending`.
-      this.pending = {
-        checkoutId: parsed.checkoutId,
-        claimSecret: parsed.claimSecret,
-        product: parsed.product,
-        startedAt: parsed.startedAt,
-      };
-      return this.pending;
-    } catch {
-      this.clearPending();
-      return null;
-    }
+  public clearKey(): void {
+    this.startRevision++;
+    replaceKeyAndClearCheckout('');
+    this.pending = null;
   }
 
-  private storePending(pending: PendingCheckout): void {
-    this.pending = pending;
-    writeSecret(PENDING_SECRET, JSON.stringify(pending));
+  private loadPending(): CheckoutSession | null {
+    if (!this.pending) {
+      const raw = readSecret(PENDING_SECRET);
+      if (!raw) return null;
+      const order = parsePending(raw);
+      if (!order) {
+        this.clearPending();
+        return null;
+      }
+      this.pending = { order };
+    }
+    if (this.now() - this.pending.order.startedAt >= PENDING_MAX_AGE_MS) {
+      this.clearPending();
+    }
+    return this.pending;
   }
 
   private clearPending(): void {
-    this.pending = null;
     clearSecret(PENDING_SECRET);
+    this.pending = null;
   }
 }
 
-function emptyStatus(status: CheckoutState): PurchaseStatus {
-  return { status, plan: '', expiresAt: '', days: 0, stored: false };
+function noPurchase(): PurchaseStatus {
+  return {
+    status: 'unknown',
+    plan: '',
+    expiresAt: '',
+    days: 0,
+    stored: false,
+    message: 'No purchase in progress',
+  };
 }
 
-/** A resumed checkout is only as trustworthy as every field it is rebuilt from. */
+function parsePending(raw: string): PendingCheckout | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  return isPendingCheckout(parsed) ? parsed : null;
+}
+
+function hasText(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
 function isPendingCheckout(value: unknown): value is PendingCheckout {
   return (
     isRecord(value) &&
-    typeof value.checkoutId === 'string' &&
-    typeof value.claimSecret === 'string' &&
-    typeof value.product === 'string' &&
-    typeof value.startedAt === 'number'
+    hasText(value.checkoutId) &&
+    hasText(value.claimSecret) &&
+    hasText(value.product) &&
+    typeof value.startedAt === 'number' &&
+    Number.isSafeInteger(value.startedAt)
   );
 }

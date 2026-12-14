@@ -10,7 +10,7 @@ export const NOTICE_KINDS = [
 ] as const;
 
 type ConnectionState = (typeof CONNECTION_STATES)[number];
-export type ModelState = (typeof MODEL_STATES)[number];
+type ModelState = (typeof MODEL_STATES)[number];
 export type InferenceSource = (typeof INFERENCE_SOURCES)[number];
 
 /**

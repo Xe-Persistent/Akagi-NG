@@ -163,13 +163,4 @@ describe('the settings reducer', () => {
     });
     expect(saved.dirty).toBe(false);
   });
-
-  it('keeps the model list the main process reports', () => {
-    const next = settingsReducer(state, {
-      type: 'SET_AVAILABLE_MODELS',
-      payload: ['akagi4p.safetensors'],
-    });
-
-    expect(next.availableModels).toEqual(['akagi4p.safetensors']);
-  });
 });

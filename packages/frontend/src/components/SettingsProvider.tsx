@@ -2,12 +2,7 @@ import type { Settings } from '@akagi-ng/shared/settings';
 import { type ReactNode, useCallback, useEffect, useMemo, useReducer, useRef } from 'react';
 
 import { onLocaleChanged } from '@/api/events';
-import {
-  fetchModelsApi,
-  fetchSettingsApi,
-  resetSettingsApi,
-  saveSettingsApi,
-} from '@/api/settings';
+import { fetchSettingsApi, resetSettingsApi, saveSettingsApi } from '@/api/settings';
 import { SETTINGS_DEBOUNCE_MS, TOAST_DURATION_DEFAULT } from '@/config/constants';
 import { SettingsContext, type UpdateSetting } from '@/contexts/SettingsContext';
 import i18n from '@/i18n/i18n';
@@ -22,7 +17,7 @@ interface SettingsProviderProps {
 export function SettingsProvider({ children, initialSettings }: SettingsProviderProps) {
   const [state, dispatch] = useReducer(settingsReducer, initialSettings, createSettingsState);
 
-  const { settings, revision, dirty, isRestored, availableModels } = state;
+  const { settings, revision, dirty, isRestored } = state;
   const restoring = state.resetEdits !== null;
   const refreshIdRef = useRef(0);
 
@@ -78,18 +73,14 @@ export function SettingsProvider({ children, initialSettings }: SettingsProvider
   }, [dirty, restoring, revision, settings]);
 
   const refreshSettings = useCallback(async () => {
-    // Only the open panel needs model names. A dirty form can still refresh that list.
+    if (dirty || restoring) return;
     const id = ++refreshIdRef.current;
     try {
-      const [data, models] = await Promise.all([
-        dirty || restoring ? null : fetchSettingsApi(),
-        fetchModelsApi(),
-      ]);
+      const data = await fetchSettingsApi();
       if (id !== refreshIdRef.current) return;
-      if (data) dispatch({ type: 'SYNC', payload: data, revision });
-      dispatch({ type: 'SET_AVAILABLE_MODELS', payload: models });
+      dispatch({ type: 'SYNC', payload: data, revision });
     } catch (error) {
-      console.error('Failed to refresh settings or models:', error);
+      console.error('Failed to refresh settings:', error);
     }
   }, [dirty, restoring, revision]);
 
@@ -120,9 +111,8 @@ export function SettingsProvider({ children, initialSettings }: SettingsProvider
       updateSetting,
       restoreDefaults,
       refreshSettings,
-      availableModels,
     }),
-    [settings, isRestored, updateSetting, restoreDefaults, refreshSettings, availableModels],
+    [settings, isRestored, updateSetting, restoreDefaults, refreshSettings],
   );
 
   return <SettingsContext value={contextValue}>{children}</SettingsContext>;

@@ -39,11 +39,6 @@ export function startGame(options: StartGameOptions) {
   return window.electron.invoke('start-game', options);
 }
 
-/** Whether the model files the app needs are present next to the executable. */
-export function checkResourceStatus() {
-  return window.electron.invoke('check-resource-status');
-}
-
 /** The update the main process already found, for a badge that mounted later. */
 export function fetchUpdateVersionApi() {
   return window.electron.invoke('app:update:get');

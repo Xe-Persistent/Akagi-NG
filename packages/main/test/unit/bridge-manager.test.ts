@@ -1,11 +1,6 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-
-import { afterAll, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
 import { BridgeManager } from '../../src/protocol/bridge-manager.js';
-import { ResourceValidator } from '../../src/services/resource-validator.js';
 
 describe('routing a game URL to a bridge', () => {
   it('creates one bridge and reuses it', () => {
@@ -42,35 +37,5 @@ describe('routing a game URL to a bridge', () => {
 
   it('does nothing on a hot reload before a bridge exists', () => {
     expect(() => new BridgeManager().hotReloadLiqi()).not.toThrow();
-  });
-});
-
-describe('checking for model files', () => {
-  const sandbox = mkdtempSync(join(tmpdir(), 'akagi-resources-'));
-
-  afterAll(() => {
-    rmSync(sandbox, { recursive: true, force: true });
-  });
-
-  it('reports a models directory that holds a model', async () => {
-    const root = join(sandbox, 'with-model');
-    mkdirSync(join(root, 'models'), { recursive: true });
-    writeFileSync(join(root, 'models', 'akagi4p.safetensors'), '');
-
-    await expect(new ResourceValidator(root).validate()).resolves.toEqual({ models: true });
-  });
-
-  it('reports a models directory that holds no model', async () => {
-    const root = join(sandbox, 'wrong-file');
-    mkdirSync(join(root, 'models'), { recursive: true });
-    writeFileSync(join(root, 'models', 'notes.txt'), '');
-
-    await expect(new ResourceValidator(root).validate()).resolves.toEqual({ models: false });
-  });
-
-  it('reports a missing models directory instead of throwing', async () => {
-    await expect(new ResourceValidator(join(sandbox, 'nothing-here')).validate()).resolves.toEqual({
-      models: false,
-    });
   });
 });

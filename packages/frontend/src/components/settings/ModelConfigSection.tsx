@@ -8,9 +8,9 @@ import { SettingsSelect } from '@/components/ui/settings-select';
 import { Switch } from '@/components/ui/switch';
 import type { UpdateSetting } from '@/contexts/SettingsContext';
 import { useOnlineAccount } from '@/hooks/useOnlineAccount';
-import { useSettings } from '@/hooks/useSettings';
 
 interface ModelConfigSectionProps {
+  availableModels: string[];
   settings: Settings;
   updateSetting: UpdateSetting;
 }
@@ -23,9 +23,12 @@ interface ModelConfigSectionProps {
  * it is not an alternative mode, it is what answers when the online call fails,
  * and hiding it made the switch look like it replaced it.
  */
-export function ModelConfigSection({ settings, updateSetting }: ModelConfigSectionProps) {
+export function ModelConfigSection({
+  availableModels,
+  settings,
+  updateSetting,
+}: ModelConfigSectionProps) {
   const { t } = useTranslation();
-  const { availableModels } = useSettings();
   // Held here rather than inside the fields so turning the online model off and
   // on again shows what was already read instead of an empty panel.
   const account = useOnlineAccount(settings.ot.online);

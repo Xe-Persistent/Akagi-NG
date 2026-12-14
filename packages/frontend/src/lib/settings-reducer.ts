@@ -19,7 +19,6 @@ export interface SettingsState {
   /** Changes received while waiting for the defaults to replace the old settings. */
   resetEdits: SettingChange[] | null;
   isRestored: boolean;
-  availableModels: string[];
 }
 
 export type SettingsAction =
@@ -27,8 +26,7 @@ export type SettingsAction =
   | { type: 'SYNC'; payload: Settings; revision: number }
   | { type: 'RESTORE_START' }
   | { type: 'RESTORE_SUCCESS'; payload: Settings }
-  | { type: 'RESTORE_FAILED' }
-  | { type: 'SET_AVAILABLE_MODELS'; payload: string[] };
+  | { type: 'RESTORE_FAILED' };
 
 export function createSettingsState(settings: Settings): SettingsState {
   return {
@@ -37,7 +35,6 @@ export function createSettingsState(settings: Settings): SettingsState {
     dirty: false,
     resetEdits: null,
     isRestored: false,
-    availableModels: [],
   };
 }
 
@@ -89,8 +86,5 @@ export function settingsReducer(state: SettingsState, action: SettingsAction): S
 
     case 'RESTORE_FAILED':
       return { ...state, resetEdits: null };
-
-    case 'SET_AVAILABLE_MODELS':
-      return { ...state, availableModels: action.payload };
   }
 }

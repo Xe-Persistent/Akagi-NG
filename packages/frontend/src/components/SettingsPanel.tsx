@@ -18,6 +18,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { ErrorBoundary } from '@/components/ui/error-boundary';
 import { Separator } from '@/components/ui/separator';
+import { useAvailableModels } from '@/hooks/useAvailableModels';
 import { useSettings } from '@/hooks/useSettings';
 import { notify } from '@/lib/notify';
 
@@ -38,6 +39,7 @@ export default function SettingsPanel({ open, onClose }: SettingsPanelProps) {
   const [isUpdatingProtocol, setIsUpdatingProtocol] = useState(false);
 
   /* The refetch belongs to the panel opening, not to the callback's identity. */
+  const availableModels = useAvailableModels(open);
   const refreshOnOpen = useEffectEvent(refreshSettings);
 
   // Every open panel re-reads from the main process, so an edit made elsewhere
@@ -101,7 +103,11 @@ export default function SettingsPanel({ open, onClose }: SettingsPanelProps) {
               <ConnectionSection settings={settings} updateSetting={updateSetting} />
 
               <div className='col-span-2'>
-                <ModelConfigSection settings={settings} updateSetting={updateSetting} />
+                <ModelConfigSection
+                  availableModels={availableModels}
+                  settings={settings}
+                  updateSetting={updateSetting}
+                />
               </div>
 
               <div className='col-span-2 flex flex-col pt-2'>

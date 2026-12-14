@@ -70,10 +70,6 @@ describe('the system IPC surface', () => {
     });
   });
 
-  it('reports the bundled models as present in this checkout', async () => {
-    await expect(invokeIpc('check-resource-status')).resolves.toEqual({ models: true });
-  });
-
   it('refreshes the protocol through the same pipeline the script uses', async () => {
     await expect(invokeIpc('update-liqi')).resolves.toBeUndefined();
 

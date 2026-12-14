@@ -222,9 +222,15 @@ describe('the settings store', () => {
     expect(readFileSync(path, 'utf8')).toBe('{"log_level":"debug"}');
   });
 
-  it('lists the model files the release ships', async () => {
+  it('detects newly installed models and ignores directories and unrelated files', async () => {
     const manager = new SettingsManager();
+    const models = join(workDir(), 'models');
 
     expect(await manager.getAvailableModels()).toEqual([]);
+    mkdirSync(join(models, 'empty.safetensors'), { recursive: true });
+    writeFileSync(join(models, 'notes.txt'), '');
+    expect(await manager.getAvailableModels()).toEqual([]);
+    writeFileSync(join(models, 'akagi4p.safetensors'), '');
+    expect(await manager.getAvailableModels()).toEqual(['akagi4p.safetensors']);
   });
 });

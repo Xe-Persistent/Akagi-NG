@@ -15,7 +15,6 @@ export interface SettingsContextType {
   updateSetting: UpdateSetting;
   restoreDefaults: () => void;
   refreshSettings: () => Promise<void>;
-  availableModels: string[];
 }
 
 export const SettingsContext = createContext<SettingsContextType | null>(null);

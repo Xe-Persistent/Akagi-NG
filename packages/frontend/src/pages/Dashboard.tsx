@@ -15,10 +15,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import { useGame } from '@/hooks/useGame';
 import { useLaunchGame } from '@/hooks/useLaunchGame';
-import { useModelsMissingToast } from '@/hooks/useModelsMissingToast';
-import { useResourceStatus } from '@/hooks/useResourceStatus';
 import { useShutdownDialog } from '@/hooks/useShutdownDialog';
 import { cn } from '@/lib/utils';
 
@@ -28,12 +25,8 @@ interface DashboardProps {
 
 export default function Dashboard({ isSplashActive = false }: DashboardProps) {
   const { t } = useTranslation();
-  const { status } = useGame();
 
   const [settingsOpen, setSettingsOpen] = useState(false);
-
-  const resourceStatus = useResourceStatus();
-  useModelsMissingToast(resourceStatus, status?.model);
 
   const { isLaunching, launch } = useLaunchGame();
   const {

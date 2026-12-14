@@ -1,9 +1,4 @@
-import type {
-  ExitAnimationTiming,
-  GameLaunchResult,
-  ResourceStatus,
-  StartGameOptions,
-} from './desktop.js';
+import type { ExitAnimationTiming, GameLaunchResult, StartGameOptions } from './desktop.js';
 import type { EngineStatus, RecommendationData } from './engine.js';
 import type {
   CheckoutLink,
@@ -49,7 +44,6 @@ export interface IpcRequests extends OnlineIpcRequests {
   'open-external': Request<[url: string], boolean>;
   'toggle-hud': Request<[show: boolean], boolean>;
   'start-game': Request<[options: StartGameOptions], GameLaunchResult>;
-  'check-resource-status': Request<[], ResourceStatus>;
   'app:update:get': Request<[], string | null>;
   'update-liqi': Request<[], void>;
   'engine:status:get': Request<[], EngineStatus>;

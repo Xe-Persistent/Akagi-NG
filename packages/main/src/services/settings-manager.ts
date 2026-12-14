@@ -186,8 +186,10 @@ export class SettingsManager {
   public async getAvailableModels(): Promise<string[]> {
     try {
       const modelsDir = join(getProjectRoot(), 'models');
-      const files = await readdir(modelsDir);
-      return files.filter((f) => f.endsWith('.safetensors'));
+      const entries = await readdir(modelsDir, { withFileTypes: true });
+      return entries
+        .filter((entry) => !entry.isDirectory() && entry.name.endsWith('.safetensors'))
+        .map((entry) => entry.name);
     } catch (err) {
       logger.error('Failed to read models directory:', err);
       return [];

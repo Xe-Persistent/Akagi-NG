@@ -39,7 +39,7 @@ export function ConnectionSection({ settings, updateSetting }: ConnectionSection
       {!settings.mitm.enabled && (
         <SettingsItem label={t('settings.connection.majsoul_server')}>
           <SettingsSelect
-            value={settings.majsoul_server || MAJSOUL_SERVERS.CN}
+            value={settings.majsoul_server}
             onValueChange={(val) => updateSetting(['majsoul_server'], val as MajsoulServer)}
             options={[
               { value: MAJSOUL_SERVERS.CN, label: t('settings.connection.majsoul_servers.cn') },

@@ -1,12 +1,4 @@
-import {
-  type ReactNode,
-  useCallback,
-  useEffect,
-  useEffectEvent,
-  useMemo,
-  useReducer,
-  useRef,
-} from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo, useReducer, useRef } from 'react';
 
 import { onLocaleChanged } from '@/api/events';
 import {
@@ -16,11 +8,11 @@ import {
   saveSettingsApi,
 } from '@/api/settings';
 import { SETTINGS_DEBOUNCE_MS, TOAST_DURATION_DEFAULT } from '@/config/constants';
-import { SettingsContext } from '@/contexts/SettingsContext';
+import { SettingsContext, type UpdateSetting } from '@/contexts/SettingsContext';
 import i18n from '@/i18n/i18n';
 import { notify } from '@/lib/notify';
 import { createSettingsState, settingsReducer } from '@/lib/settings-reducer';
-import type { Paths, PathValue, Settings } from '@/types';
+import type { Settings } from '@/types';
 
 interface SettingsProviderProps {
   children: ReactNode;
@@ -30,22 +22,9 @@ interface SettingsProviderProps {
 export function SettingsProvider({ children, initialSettings }: SettingsProviderProps) {
   const [state, dispatch] = useReducer(settingsReducer, initialSettings, createSettingsState);
 
-  const { settings, revision, isRestored, availableModels } = state;
-
-  const revisionRef = useRef(revision);
-  /** Highest revision the store has confirmed; guards a refresh over unsaved edits. */
-  const savedRevisionRef = useRef(0);
-  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const toastIdRef = useRef<string | number | null>(null);
-  const saveSeqRef = useRef(0);
-
-  useEffect(() => {
-    revisionRef.current = revision;
-  }, [revision]);
-
-  useEffect(() => {
-    dispatch({ type: 'SYNC', payload: initialSettings });
-  }, [initialSettings]);
+  const { settings, revision, dirty, isRestored, availableModels } = state;
+  const restoring = state.resetEdits !== null;
+  const refreshIdRef = useRef(0);
 
   useEffect(() => {
     if (i18n.language !== settings.locale) {
@@ -60,114 +39,79 @@ export function SettingsProvider({ children, initialSettings }: SettingsProvider
   }, []);
 
   useEffect(() => {
-    fetchModelsApi()
-      .then((models) => dispatch({ type: 'SET_AVAILABLE_MODELS', payload: models }))
-      .catch(console.error);
-  }, []);
+    if (!dirty || restoring) return;
 
-  const cancelPendingSave = useCallback(() => {
-    if (saveTimerRef.current === null) return;
-    clearTimeout(saveTimerRef.current);
-    saveTimerRef.current = null;
-  }, []);
-
-  const persist = useEffectEvent(async (revisionToSave: number) => {
-    // A newer save supersedes this one; its response is discarded below.
-    const saveId = ++saveSeqRef.current;
-    // Read at call time, so the debounced save always sends the newest settings.
-    const payload = settings;
-
-    if (toastIdRef.current === null) {
-      toastIdRef.current = notify.loading(i18n.t('settings.status_saving'));
-    } else {
-      notify.update(toastIdRef.current, {
-        render: i18n.t('settings.status_saving'),
-        type: 'info',
-        isLoading: true,
-        autoClose: false,
+    let toastId: ReturnType<typeof notify.loading> | undefined;
+    const finish = (type: 'error' | 'success') => {
+      if (toastId === undefined) return;
+      const success = type === 'success';
+      notify.update(toastId, {
+        render: i18n.t(success ? 'settings.status_saved' : 'settings.status_error'),
+        type,
+        isLoading: false,
+        autoClose: success ? 2000 : TOAST_DURATION_DEFAULT,
       });
-    }
+      toastId = undefined;
+    };
 
-    try {
-      const saved = await saveSettingsApi(payload);
-      if (saveId !== saveSeqRef.current) return;
-
-      savedRevisionRef.current = revisionToSave;
-      dispatch({ type: 'SYNC', payload: saved, revision: revisionToSave });
-
-      if (toastIdRef.current !== null) {
-        notify.update(toastIdRef.current, {
-          render: i18n.t('settings.status_saved'),
-          type: 'success',
-          isLoading: false,
-          autoClose: 2000,
-        });
-        toastIdRef.current = null;
-      }
-    } catch (error) {
-      if (saveId !== saveSeqRef.current) return;
-      console.error('Save error:', error);
-      if (toastIdRef.current !== null) {
-        notify.update(toastIdRef.current, {
-          render: i18n.t('settings.status_error'),
-          type: 'error',
-          isLoading: false,
-          autoClose: TOAST_DURATION_DEFAULT,
-        });
-        toastIdRef.current = null;
-      }
-    }
-  });
-
-  useEffect(() => {
-    if (revision === 0) return;
-
-    cancelPendingSave();
     const timer = setTimeout(() => {
-      saveTimerRef.current = null;
-      void persist(revision);
+      toastId = notify.loading(i18n.t('settings.status_saving'));
+      void saveSettingsApi(settings).then(
+        (saved) => {
+          dispatch({ type: 'SYNC', payload: saved, revision });
+          finish('success');
+        },
+        (error: unknown) => {
+          console.error('Save error:', error);
+          finish('error');
+        },
+      );
     }, SETTINGS_DEBOUNCE_MS);
-    saveTimerRef.current = timer;
 
     return () => {
       clearTimeout(timer);
-      if (saveTimerRef.current === timer) saveTimerRef.current = null;
+      if (toastId !== undefined) {
+        notify.dismiss(toastId);
+        toastId = undefined;
+      }
     };
-  }, [revision, cancelPendingSave]);
+  }, [dirty, restoring, revision, settings]);
 
   const refreshSettings = useCallback(async () => {
-    // Never clobber an edit whose debounced save has not landed yet.
-    if (revisionRef.current !== savedRevisionRef.current) return;
-
+    // Only the open panel needs model names. A dirty form can still refresh that list.
+    const id = ++refreshIdRef.current;
     try {
-      const [data, models] = await Promise.all([fetchSettingsApi(), fetchModelsApi()]);
-      dispatch({ type: 'SYNC', payload: data });
+      const [data, models] = await Promise.all([
+        dirty || restoring ? null : fetchSettingsApi(),
+        fetchModelsApi(),
+      ]);
+      if (id !== refreshIdRef.current) return;
+      if (data) dispatch({ type: 'SYNC', payload: data, revision });
       dispatch({ type: 'SET_AVAILABLE_MODELS', payload: models });
     } catch (error) {
       console.error('Failed to refresh settings or models:', error);
     }
+  }, [dirty, restoring, revision]);
+
+  const restoreDefaults = useCallback(() => {
+    dispatch({ type: 'RESTORE_START' });
   }, []);
 
-  const restoreDefaults = useCallback(async () => {
-    try {
-      // A pending edit would otherwise be saved right after the reset.
-      cancelPendingSave();
-      saveSeqRef.current++;
+  useEffect(() => {
+    if (!restoring) return;
+    void resetSettingsApi().then(
+      (data) => dispatch({ type: 'RESTORE_SUCCESS', payload: data }),
+      (error: unknown) => {
+        dispatch({ type: 'RESTORE_FAILED' });
+        console.error('Failed to restore defaults:', error);
+        notify.error(i18n.t('settings.status_error'));
+      },
+    );
+  }, [restoring]);
 
-      const data = await resetSettingsApi();
-      savedRevisionRef.current = revisionRef.current;
-      dispatch({ type: 'RESTORE_SUCCESS', payload: data });
-    } catch (error) {
-      console.error('Restore Defaults error:', error);
-    }
-  }, [cancelPendingSave]);
-
-  const updateSetting = useCallback(
-    <P extends Paths<Settings>>(path: readonly [...P], value: PathValue<Settings, P>) => {
-      dispatch({ type: 'USER_UPDATE', path, value });
-    },
-    [],
-  );
+  const updateSetting = useCallback<UpdateSetting>((path, value) => {
+    dispatch({ type: 'USER_UPDATE', path, value });
+  }, []);
 
   const contextValue = useMemo(
     () => ({

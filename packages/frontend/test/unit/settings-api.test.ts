@@ -63,20 +63,17 @@ describe('the settings IPC wrappers', () => {
     expect(calls).toEqual(['settings:reset']);
   });
 
-  it('sends the whole settings object and re-reads what the store kept', async () => {
+  it('uses the confirmed settings from the write without a second read', async () => {
     const stored = { ...settings, log_level: 'debug' };
     const sent: unknown[] = [];
-    const calls = stubElectron(async (channel, ...args) => {
-      if (channel === 'settings:update') {
-        sent.push(args[0]);
-        return { success: true };
-      }
-      return stored;
+    const calls = stubElectron(async (_channel, ...args) => {
+      sent.push(args[0]);
+      return { success: true, data: stored };
     });
 
     await expect(saveSettingsApi(settings)).resolves.toEqual(stored);
     expect(sent).toEqual([settings]);
-    expect(calls).toEqual(['settings:update', 'settings:get']);
+    expect(calls).toEqual(['settings:update']);
   });
 
   it('surfaces the message the main process rejected with', async () => {
@@ -85,11 +82,5 @@ describe('the settings IPC wrappers', () => {
     );
 
     await expect(saveSettingsApi(settings)).rejects.toThrow('schema rejected');
-  });
-
-  it('falls back to a generic message when the rejection carries none', async () => {
-    stubElectron(async () => ({ success: false }));
-
-    await expect(saveSettingsApi(settings)).rejects.toThrow('Failed to save settings');
   });
 });

@@ -1,66 +1,92 @@
-import type { Settings } from '@/types';
+import type { Paths, PathValue, Settings } from '@/types';
+
+type SettingPath = Paths<Settings>;
+type SettingChange =
+  | {
+      type: 'USER_UPDATE';
+      path: readonly [...SettingPath];
+      value: PathValue<Settings, SettingPath>;
+    }
+  | { type: 'REMOTE_UPDATE'; payload: { locale: string } };
 
 export interface SettingsState {
   settings: Settings;
-  /** Bumped by every local edit; the save effect watches it. */
+  /** Invalidates replies started before an edit, locale broadcast or reset. */
   revision: number;
+  dirty: boolean;
+  /** Changes received while waiting for the defaults to replace the old settings. */
+  resetEdits: SettingChange[] | null;
   isRestored: boolean;
   availableModels: string[];
 }
 
 export type SettingsAction =
-  | { type: 'SYNC'; payload: Settings; revision?: number }
-  | { type: 'REMOTE_UPDATE'; payload: { locale: string } }
-  | { type: 'USER_UPDATE'; path: readonly string[]; value: unknown }
+  | SettingChange
+  | { type: 'SYNC'; payload: Settings; revision: number }
+  | { type: 'RESTORE_START' }
   | { type: 'RESTORE_SUCCESS'; payload: Settings }
+  | { type: 'RESTORE_FAILED' }
   | { type: 'SET_AVAILABLE_MODELS'; payload: string[] };
 
 export function createSettingsState(settings: Settings): SettingsState {
-  return { settings, revision: 0, isRestored: false, availableModels: [] };
+  return {
+    settings,
+    revision: 0,
+    dirty: false,
+    resetEdits: null,
+    isRestored: false,
+    availableModels: [],
+  };
 }
 
-function setByPath(root: Record<string, unknown>, path: readonly string[], value: unknown) {
-  let current = root;
-  for (const key of path.slice(0, -1)) {
-    const child: unknown = current[key];
-    if (typeof child === 'object' && child !== null) {
-      current = child as Record<string, unknown>;
-    } else {
-      const nested: Record<string, unknown> = {};
-      current[key] = nested;
-      current = nested;
-    }
-  }
+function applyChange(settings: Settings, change: SettingChange): Settings {
+  if (change.type === 'REMOTE_UPDATE') return { ...settings, ...change.payload };
+  const { path, value } = change;
+  if (path.length === 1) return { ...settings, [path[0]]: value };
 
-  const last = path.at(-1);
-  if (last !== undefined) current[last] = value;
+  const [section, field] = path;
+  return { ...settings, [section]: { ...settings[section], [field]: value } };
 }
 
 export function settingsReducer(state: SettingsState, action: SettingsAction): SettingsState {
   switch (action.type) {
     case 'SYNC':
-      // A response for an older edit must not undo a newer one.
-      if (action.revision !== undefined && action.revision !== state.revision) return state;
-      if (JSON.stringify(state.settings) === JSON.stringify(action.payload)) return state;
-      return { ...state, settings: action.payload };
+      if (action.revision !== state.revision) return state;
+      return { ...state, settings: action.payload, dirty: false };
 
     case 'REMOTE_UPDATE':
-      if (state.settings.locale === action.payload.locale) return state;
-      return { ...state, settings: { ...state.settings, locale: action.payload.locale } };
-
     case 'USER_UPDATE': {
-      const nextSettings = structuredClone(state.settings) as unknown as Record<string, unknown>;
-      setByPath(nextSettings, action.path, action.value);
+      const local = action.type === 'USER_UPDATE';
+      // Even a matching locale can supersede a snapshot from another window.
       return {
         ...state,
-        settings: nextSettings as unknown as Settings,
+        settings: applyChange(state.settings, action),
         revision: state.revision + 1,
-        isRestored: false,
+        dirty: local || state.dirty,
+        resetEdits: state.resetEdits && [...state.resetEdits, action],
+        isRestored: !local && state.isRestored,
       };
     }
 
-    case 'RESTORE_SUCCESS':
-      return { ...state, settings: action.payload, isRestored: true };
+    case 'RESTORE_START':
+      if (state.resetEdits) return state;
+      return { ...state, revision: state.revision + 1, resetEdits: [], isRestored: false };
+
+    case 'RESTORE_SUCCESS': {
+      const edits = state.resetEdits;
+      if (!edits) return state;
+      const dirty = edits.some((edit) => edit.type === 'USER_UPDATE');
+      return {
+        ...state,
+        settings: edits.reduce(applyChange, action.payload),
+        dirty,
+        resetEdits: null,
+        isRestored: !dirty,
+      };
+    }
+
+    case 'RESTORE_FAILED':
+      return { ...state, resetEdits: null };
 
     case 'SET_AVAILABLE_MODELS':
       return { ...state, availableModels: action.payload };

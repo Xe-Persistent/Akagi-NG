@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
@@ -37,7 +37,7 @@ describe('the settings store', () => {
   it('merges a partial patch instead of wiping the section', () => {
     const manager = new SettingsManager();
 
-    manager.updateSettings({ mitm: { port: 1080 } as never });
+    manager.updateSettings({ mitm: { port: 1080 } });
 
     expect(manager.getSettings().mitm).toMatchObject({
       port: 1080,
@@ -48,9 +48,9 @@ describe('the settings store', () => {
 
   it('keeps the online fields when one of them changes', () => {
     const manager = new SettingsManager();
-    manager.updateSettings({ ot: { online: true, model_4p: 'mjot-4p' } as never });
+    manager.updateSettings({ ot: { online: true, model_4p: 'mjot-4p' } });
 
-    manager.updateSettings({ ot: { model_3p: 'mjot-3p' } as never });
+    manager.updateSettings({ ot: { model_3p: 'mjot-3p' } });
 
     expect(manager.getSettings().ot).toMatchObject({
       online: true,
@@ -63,13 +63,13 @@ describe('the settings store', () => {
   it('clamps the decision timeout and refuses to move the endpoint', () => {
     const manager = new SettingsManager();
 
-    manager.updateSettings({ ot: { react_timeout_ms: 20 } as never });
+    manager.updateSettings({ ot: { react_timeout_ms: 20 } });
     expect(manager.getSettings().ot.react_timeout_ms).toBe(500);
 
-    manager.updateSettings({ ot: { react_timeout_ms: 30_000 } as never });
+    manager.updateSettings({ ot: { react_timeout_ms: 30_000 } });
     expect(manager.getSettings().ot.react_timeout_ms).toBe(3000);
 
-    manager.updateSettings({ ot: { server: 'https://evil.example' } as never });
+    manager.updateSettings({ ot: { server: 'https://evil.example' } });
     expect(manager.getSettings().ot.server).toBe('https://mjapi.shinkuan.me');
   });
 
@@ -99,7 +99,7 @@ describe('the settings store', () => {
 
   it('restores the defaults on reset', () => {
     const manager = new SettingsManager();
-    manager.updateSettings({ log_level: 'debug', mitm: { port: 1080 } as never });
+    manager.updateSettings({ log_level: 'debug', mitm: { port: 1080 } });
 
     const restored = manager.resetSettings();
 
@@ -110,7 +110,7 @@ describe('the settings store', () => {
   it('keeps the stored API key when the settings are reset', () => {
     const manager = new SettingsManager();
     writeApiKey('ot_live_keepme');
-    manager.updateSettings({ ot: { online: true } as never });
+    manager.updateSettings({ ot: { online: true } });
 
     manager.resetSettings();
     // The key is not a setting any more, and it cannot be read back to retype:
@@ -130,6 +130,62 @@ describe('the settings store', () => {
     expect(readFileSync(join(workDir(), 'config', 'settings.json.bak'), 'utf8')).toContain(
       'nonsense',
     );
+  });
+
+  it.each(['{bad json', 'null', '[]'])(
+    'preserves malformed settings and prior backups (%s)',
+    (bad) => {
+      const path = join(workDir(), 'config', 'settings.json');
+      writeFileSync(path, bad);
+      writeFileSync(`${path}.bak`, 'previous backup');
+
+      expect(new SettingsManager().getSettings().mitm.port).toBe(6789);
+      expect(readFileSync(`${path}.bak`, 'utf8')).toBe('previous backup');
+      expect(readFileSync(`${path}.bak.1`, 'utf8')).toBe(bad);
+    },
+  );
+
+  it('applies nested defaults to a legacy file with a byte-order mark', () => {
+    const path = join(workDir(), 'config', 'settings.json');
+    writeFileSync(path, '\uFEFF{"mitm":{"port":7890}}');
+    expect(new SettingsManager().getSettings().mitm).toEqual({
+      enabled: false,
+      port: 7890,
+      upstream: '',
+    });
+    expect(existsSync(`${path}.bak`)).toBe(false);
+  });
+
+  it.each(['{', '{}', '{"properties":{}}'])(
+    'stops on a broken schema (%s) before opening settings',
+    (source) => {
+      const path = join(workDir(), 'config', 'settings.json');
+      writeFileSync(path, '{"log_level":"debug"}');
+      writeFileSync(join(workDir(), 'assets', 'settings.schema.json'), source);
+      expect(() => new SettingsManager()).toThrow();
+      expect(readFileSync(path, 'utf8')).toBe('{"log_level":"debug"}');
+      expect(existsSync(`${path}.bak`)).toBe(false);
+    },
+  );
+
+  it('does not replace a path that failed to read', () => {
+    const path = join(workDir(), 'config', 'settings.json');
+    mkdirSync(path);
+    expect(() => new SettingsManager()).toThrow();
+    expect(statSync(path).isDirectory()).toBe(true);
+    expect(existsSync(`${path}.bak`)).toBe(false);
+  });
+
+  it('does not lose a valid file when the shipped schema rejects the defaults too', () => {
+    const path = join(workDir(), 'config', 'settings.json');
+    const schema = join(workDir(), 'assets', 'settings.schema.json');
+    writeFileSync(path, '{"log_level":"debug"}');
+    writeFileSync(
+      schema,
+      readFileSync(schema, 'utf8').replace('["error", "warn", "info", "debug"]', '["error"]'),
+    );
+    expect(() => new SettingsManager()).toThrow();
+    expect(readFileSync(path, 'utf8')).toBe('{"log_level":"debug"}');
   });
 
   it('lists the model files the release ships', async () => {

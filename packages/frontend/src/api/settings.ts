@@ -5,15 +5,12 @@ export function fetchSettingsApi(): Promise<Settings> {
   return window.electron.invoke<Settings>('settings:get');
 }
 
+type SaveResult = { success: true; data: Settings } | { success: false; error: string };
+
 export async function saveSettingsApi(settings: Settings): Promise<Settings> {
-  const result = await window.electron.invoke<{ success: boolean; error?: string }>(
-    'settings:update',
-    settings,
-  );
-  if (!result.success) {
-    throw new Error(result.error ?? 'Failed to save settings');
-  }
-  return fetchSettingsApi();
+  const result = await window.electron.invoke<SaveResult>('settings:update', settings);
+  if (!result.success) throw new Error(result.error);
+  return result.data;
 }
 
 export function resetSettingsApi(): Promise<Settings> {

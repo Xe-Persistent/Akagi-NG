@@ -10,6 +10,7 @@ import { createLogger } from '../logging/index.js';
 import { getProjectRoot } from '../shared/paths.js';
 import type { MajsoulServer } from '../shared/schema/platforms.js';
 import { getGameUrl, MAJSOUL_SERVERS } from '../shared/schema/platforms.js';
+import { isRecord } from '../shared/utils.js';
 import {
   clampReactTimeout,
   DEFAULT_BASE_URL,
@@ -54,9 +55,35 @@ export interface AppSettings {
   ot: OnlineSettings;
 }
 
-/** Only the part of the JSON schema file that electron-store consumes. */
-interface SettingsSchemaJson {
-  properties?: Record<string, unknown>;
+export type SettingsPatch = {
+  [K in keyof AppSettings]?: AppSettings[K] extends object
+    ? Partial<AppSettings[K]>
+    : AppSettings[K];
+};
+
+function readSchema(defaults: AppSettings): Schema<AppSettings> {
+  const path = join(getProjectRoot(), 'assets', 'settings.schema.json');
+  const schema: unknown = JSON.parse(readFileSync(path, 'utf8'));
+  const fields = isRecord(schema) && schema.properties;
+  if (!isRecord(fields) || !Object.keys(defaults).every((key) => isRecord(fields[key]))) {
+    throw new Error('Missing or incomplete properties in settings.schema.json');
+  }
+  return fields;
+}
+
+class InvalidSettingsFile extends Error {}
+
+// Conf would silently treat a non-object JSON document as an empty store.
+function parseSettings(text: string): AppSettings {
+  let value: AppSettings;
+  try {
+    // Electron Store fills defaults and validates the object after deserialization.
+    value = JSON.parse(text.replace(/^\uFEFF/, '')) as AppSettings;
+  } catch {
+    throw new InvalidSettingsFile('Invalid JSON in settings.json');
+  }
+  if (!isRecord(value)) throw new InvalidSettingsFile('Expected a settings object');
+  return value;
 }
 
 function detectSystemLocale(): string {
@@ -93,45 +120,45 @@ function getDefaultSettings(): AppSettings {
 }
 
 export class SettingsManager {
-  private store: Store<AppSettings>;
+  private readonly store: Store<AppSettings>;
 
   constructor() {
-    let schemaOptions: Record<string, unknown> | undefined;
-    try {
-      const schemaPath = join(getProjectRoot(), 'assets', 'settings.schema.json');
-      const schemaRaw = readFileSync(schemaPath, 'utf-8');
-      const schemaJson = JSON.parse(schemaRaw) as SettingsSchemaJson;
-      schemaOptions = schemaJson.properties;
-    } catch (err) {
-      logger.error('Failed to load settings.schema.json:', err);
-    }
+    const cwd = join(getProjectRoot(), 'config');
+    const defaults = getDefaultSettings();
+    const schema = readSchema(defaults);
+    const open = () =>
+      new Store<AppSettings>({
+        cwd,
+        defaults,
+        schema,
+        name: 'settings',
+        deserialize: parseSettings,
+      });
 
-    const configDir = join(getProjectRoot(), 'config');
-
     try {
-      this.store = this.createStore(configDir, schemaOptions);
-    } catch (err) {
-      // An unreadable config (hand-edited, or written by another version)
-      // would crash the app on boot; back it up and start from defaults.
-      logger.error('Invalid settings file, regenerating from defaults:', err);
-      const configPath = join(configDir, 'settings.json');
-      if (existsSync(configPath)) {
-        renameSync(configPath, `${configPath}.bak`);
+      this.store = open();
+    } catch (error) {
+      // Conf does not export its schema violation class. Leave all other
+      // initialization failures, including schema compilation and I/O, to startup.
+      if (!(
+        error instanceof InvalidSettingsFile ||
+        (error instanceof Error && error.constructor.name === 'SchemaViolationError')
+      )) {
+        throw error;
       }
-      this.store = this.createStore(configDir, schemaOptions);
+      const path = join(cwd, 'settings.json');
+      if (!existsSync(path)) throw error;
+      let backup = `${path}.bak`;
+      for (let i = 1; existsSync(backup); i++) backup = `${path}.bak.${i}`;
+      renameSync(path, backup);
+      try {
+        this.store = open();
+      } catch (failure) {
+        renameSync(backup, path);
+        throw failure;
+      }
+      logger.warn(`Restored default settings. Original saved to ${backup}`);
     }
-  }
-
-  private createStore(
-    configDir: string,
-    schemaOptions: Record<string, unknown> | undefined,
-  ): Store<AppSettings> {
-    return new Store<AppSettings>({
-      defaults: getDefaultSettings(),
-      cwd: configDir,
-      name: 'settings',
-      schema: schemaOptions as Schema<AppSettings>,
-    });
   }
 
   /** A snapshot, so a caller cannot mutate the store through the returned object. */
@@ -139,7 +166,7 @@ export class SettingsManager {
     return structuredClone(this.store.store);
   }
 
-  public updateSettings(updates: Partial<AppSettings>) {
+  public updateSettings(updates: SettingsPatch) {
     const current = this.store.store;
     const newSettings: AppSettings = {
       ...current,
@@ -166,6 +193,11 @@ export class SettingsManager {
 
     this.store.store = newSettings;
     logger.info('Settings updated and saved to disk.');
+  }
+
+  /** Roll back a failed runtime change without reapplying patch transformations. */
+  public restoreSettings(snapshot: AppSettings): void {
+    this.store.store = snapshot;
   }
 
   public resetSettings(): AppSettings {

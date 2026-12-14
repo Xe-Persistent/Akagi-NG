@@ -1,9 +1,9 @@
-import { BrowserWindow, ipcMain } from 'electron';
+import { BrowserWindow, ipcMain, type WebContents } from 'electron';
 
 import { createLogger, setLogLevel } from '../../logging/index.js';
 import type { MitmProxyManager } from '../../services/capture/mitm-proxy.js';
 import type { EngineService } from '../../services/engine/engine-service.js';
-import type { AppSettings } from '../../services/settings-manager.js';
+import type { AppSettings, SettingsPatch } from '../../services/settings-manager.js';
 import { getSettingsManager } from '../../services/settings-manager.js';
 import { errorMessage } from '../../shared/errors.js';
 import { safeSend } from '../../shared/utils.js';
@@ -11,87 +11,92 @@ import type { WindowManager } from '../window-manager.js';
 
 const logger = createLogger('IPC');
 
-/**
- * Applies what a settings change implies at runtime. Only the parts that
- * actually changed are touched, so editing an unrelated field never interrupts
- * a running capture.
- */
-async function applyRuntimeSettings(
-  mitmProxyManager: MitmProxyManager,
-  windowManager: WindowManager,
-  engine: EngineService,
-  before: AppSettings,
-  after: AppSettings,
-): Promise<void> {
-  if (before.log_level !== after.log_level) {
-    setLogLevel(after.log_level);
-  }
-
-  if (!isSameMitmConfig(before, after)) {
-    await mitmProxyManager.stop();
-    if (after.mitm.enabled) {
-      await mitmProxyManager.start();
-    }
-    // The open window still points at the old port, or at a proxy that just
-    // stopped, so it has to be re-pointed.
-    await windowManager.syncGameWindowProxy(after.mitm.enabled);
-  }
-
-  // The switch decides which model answers, so the status has to say so
-  // immediately rather than at the next game.
-  if (before.ot.online !== after.ot.online) {
-    engine.refreshInferenceSource();
-  }
-
-  if (before.locale !== after.locale) {
-    for (const win of BrowserWindow.getAllWindows()) {
-      safeSend(win, 'locale-changed', after.locale);
-    }
-  }
-}
-
-function isSameMitmConfig(before: AppSettings, after: AppSettings): boolean {
-  const a = before.mitm;
-  const b = after.mitm;
-  return a.enabled === b.enabled && a.port === b.port && a.upstream === b.upstream;
-}
-
 /** Settings reads/writes, plus applying what a change implies. */
 export function registerSettingsHandlers(
-  mitmProxyManager: MitmProxyManager,
-  windowManager: WindowManager,
-  engine: EngineService,
+  mitmProxyManager: Pick<MitmProxyManager, 'start' | 'stop' | 'running'>,
+  windowManager: Pick<WindowManager, 'syncGameWindowProxy'>,
+  engine: Pick<EngineService, 'refreshInferenceSource'>,
 ) {
-  const settingsManager = getSettingsManager();
+  const settings = getSettingsManager();
 
-  ipcMain.handle('settings:get', () => {
-    return settingsManager.getSettings();
-  });
+  // Keep another IPC call from observing a tentative configuration or being
+  // overwritten by a rollback while the proxy is binding its new port.
+  let pending: Promise<unknown> = Promise.resolve();
+  function enqueue<T>(run: () => T | Promise<T>): Promise<T> {
+    const next = pending.then(run, run);
+    pending = next;
+    return next;
+  }
 
-  ipcMain.handle('settings:update', async (_event, updates: Partial<AppSettings>) => {
+  async function route(enabled: boolean) {
+    if (enabled) await mitmProxyManager.start();
+    await windowManager.syncGameWindowProxy(enabled);
+  }
+
+  async function save(sender: WebContents, write: () => AppSettings) {
+    const before = settings.getSettings();
+    const after = write();
+
+    // A bind failure at startup leaves the preference intact. Saving the
+    // same port after freeing it must be able to start the proxy again.
+    const wasRunning = mitmProxyManager.running;
+    const routeChanged =
+      before.mitm.port !== after.mitm.port || before.mitm.upstream !== after.mitm.upstream;
+    const changeProxy = after.mitm.enabled !== wasRunning || (wasRunning && routeChanged);
+    let stopped = false;
     try {
-      const before = settingsManager.getSettings();
-      settingsManager.updateSettings(updates);
-      await applyRuntimeSettings(
-        mitmProxyManager,
-        windowManager,
-        engine,
-        before,
-        settingsManager.getSettings(),
+      if (changeProxy) {
+        await mitmProxyManager.stop();
+        stopped = true;
+        await route(after.mitm.enabled);
+      }
+      if (before.ot.online !== after.ot.online) engine.refreshInferenceSource();
+    } catch (error) {
+      settings.restoreSettings(before);
+      if (stopped) {
+        try {
+          await mitmProxyManager.stop();
+          await route(wasRunning);
+        } catch (rollbackError) {
+          throw new Error(
+            `${errorMessage(error)}. Failed to restore the previous proxy: ${errorMessage(rollbackError)}`,
+            { cause: rollbackError },
+          );
+        }
+      }
+      throw error;
+    }
+
+    if (before.log_level !== after.log_level) setLogLevel(after.log_level);
+    if (before.locale !== after.locale) {
+      for (const win of BrowserWindow.getAllWindows()) {
+        // The sender gets this snapshot in its reply and may already have a newer edit.
+        if (win.webContents !== sender) safeSend(win, 'locale-changed', after.locale);
+      }
+    }
+    return after;
+  }
+
+  ipcMain.handle('settings:get', () => enqueue(() => settings.getSettings()));
+
+  ipcMain.handle('settings:update', async (event, updates: SettingsPatch) => {
+    try {
+      const data = await enqueue(() =>
+        save(event.sender, () => {
+          settings.updateSettings(updates);
+          return settings.getSettings();
+        }),
       );
-      return { success: true };
-    } catch (err: unknown) {
-      logger.error('Failed to update settings:', err);
-      return { success: false, error: errorMessage(err) };
+      return { success: true, data };
+    } catch (error) {
+      logger.error('Failed to update settings:', error);
+      return { success: false, error: errorMessage(error) };
     }
   });
 
-  ipcMain.handle('settings:reset', async () => {
-    const before = settingsManager.getSettings();
-    const after = settingsManager.resetSettings();
-    await applyRuntimeSettings(mitmProxyManager, windowManager, engine, before, after);
-    return after;
-  });
+  ipcMain.handle('settings:reset', (event) =>
+    enqueue(() => save(event.sender, () => settings.resetSettings())),
+  );
 
-  ipcMain.handle('settings:get-models', () => settingsManager.getAvailableModels());
+  ipcMain.handle('settings:get-models', () => settings.getAvailableModels());
 }

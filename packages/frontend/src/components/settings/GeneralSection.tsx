@@ -21,7 +21,7 @@ export function GeneralSection({ settings, updateSetting }: GeneralSectionProps)
 
       <SettingsItem label={t('settings.general.locale')}>
         <SettingsSelect
-          value={settings.locale || 'zh-CN'}
+          value={settings.locale}
           onValueChange={(val) => updateSetting(['locale'], val)}
           placeholder={t('settings.general.select_language')}
           options={SUPPORTED_LOCALES.map((loc) => ({ value: loc.value, label: loc.label }))}

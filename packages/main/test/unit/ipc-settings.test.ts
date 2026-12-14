@@ -11,10 +11,7 @@ import log from 'electron-log/main';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { registerSettingsHandlers } from '../../src/app/ipc/settings.js';
-import type { WindowManager } from '../../src/app/window-manager.js';
-import type { MitmProxyManager } from '../../src/services/capture/mitm-proxy.js';
-import type { EngineService } from '../../src/services/engine/engine-service.js';
-import { getSettingsManager } from '../../src/services/settings-manager.js';
+import { type AppSettings, getSettingsManager } from '../../src/services/settings-manager.js';
 import {
   BrowserWindow,
   invokeIpc,
@@ -24,30 +21,35 @@ import {
 } from '../electron-stub.js';
 import { useTempProjectRootForFile } from '../project-root.js';
 
-interface Services {
-  mitm: MitmProxyManager & { start: ReturnType<typeof vi.fn>; stop: ReturnType<typeof vi.fn> };
-  windowManager: WindowManager & { syncGameWindowProxy: ReturnType<typeof vi.fn> };
-  engine: EngineService & { refreshInferenceSource: ReturnType<typeof vi.fn> };
-}
-
-function services(): Services {
+function services() {
+  let running = false;
   return {
     mitm: {
-      start: vi.fn().mockResolvedValue(undefined),
-      stop: vi.fn().mockResolvedValue(undefined),
-    } as unknown as Services['mitm'],
+      get running() {
+        return running;
+      },
+      start: vi.fn(async () => {
+        running = true;
+      }),
+      stop: vi.fn(async () => {
+        running = false;
+      }),
+    },
     windowManager: {
       syncGameWindowProxy: vi.fn().mockResolvedValue(undefined),
-    } as unknown as Services['windowManager'],
-    engine: { refreshInferenceSource: vi.fn() } as unknown as Services['engine'],
+    },
+    engine: { refreshInferenceSource: vi.fn() },
   };
 }
 
 describe('the settings IPC surface', () => {
   const projectRoot = useTempProjectRootForFile('akagi-ipc-settings');
 
-  let deps: Services;
-  let update: (updates: Record<string, unknown>) => Promise<{ success: boolean; error?: string }>;
+  let deps: ReturnType<typeof services>;
+  type UpdateResult = { success: true; data: AppSettings } | { success: false; error: string };
+  function update(updates: Record<string, unknown>) {
+    return invokeIpc<UpdateResult>('settings:update', { id: 1 }, updates);
+  }
 
   beforeEach(() => {
     resetIpcListeners();
@@ -57,8 +59,6 @@ describe('the settings IPC surface', () => {
 
     deps = services();
     registerSettingsHandlers(deps.mitm, deps.windowManager, deps.engine);
-
-    update = (updates) => invokeIpc('settings:update', { id: 1 }, updates);
   });
 
   it('hands the renderer a snapshot of the current settings', async () => {
@@ -78,7 +78,7 @@ describe('the settings IPC surface', () => {
   it('saves a change and leaves the running services alone when nothing they use moved', async () => {
     const result = await update({ model_config: { model_4p: 'other.safetensors' } });
 
-    expect(result).toEqual({ success: true });
+    expect(result).toEqual({ success: true, data: getSettingsManager().getSettings() });
     expect(getSettingsManager().getSettings().model_config.model_4p).toBe('other.safetensors');
     expect(deps.mitm.stop).not.toHaveBeenCalled();
     expect(deps.mitm.start).not.toHaveBeenCalled();
@@ -101,7 +101,8 @@ describe('the settings IPC surface', () => {
   });
 
   it('only stops the proxy when it is being switched off', async () => {
-    getSettingsManager().updateSettings({ mitm: { enabled: true } as never });
+    await update({ mitm: { enabled: true } });
+    vi.clearAllMocks();
 
     await update({ mitm: { enabled: false } });
 
@@ -111,13 +112,75 @@ describe('the settings IPC surface', () => {
   });
 
   it('re-points the window when only the port changed', async () => {
-    getSettingsManager().updateSettings({ mitm: { enabled: true } as never });
+    await update({ mitm: { enabled: true } });
+    vi.clearAllMocks();
 
     await update({ mitm: { port: 7891 } });
 
     // The open window still points at the old port.
     expect(deps.mitm.stop).toHaveBeenCalledTimes(1);
     expect(deps.windowManager.syncGameWindowProxy).toHaveBeenCalledWith(true);
+  });
+
+  it('restores the exact settings and route after the new port fails to bind', async () => {
+    await update({ mitm: { enabled: true, port: 6790 } });
+    getSettingsManager().updateSettings({ game_url: 'https://game.test/' });
+    const before = getSettingsManager().getSettings();
+    vi.clearAllMocks();
+    deps.mitm.start.mockRejectedValueOnce(new Error('EADDRINUSE'));
+
+    const result = await update({ mitm: { port: 6791 }, locale: 'ja-JP', ot: { online: true } });
+
+    expect(result).toEqual({ success: false, error: 'EADDRINUSE' });
+    expect(getSettingsManager().getSettings()).toEqual(before);
+    expect(deps.mitm.running).toBe(true);
+    expect(deps.mitm.start).toHaveBeenCalledTimes(2);
+    expect(deps.windowManager.syncGameWindowProxy).toHaveBeenCalledExactlyOnceWith(true);
+    expect(deps.engine.refreshInferenceSource).not.toHaveBeenCalled();
+    expect(messagesOn('locale-changed')).toEqual([]);
+  });
+
+  it('does not acknowledge a reset that failed to stop the proxy', async () => {
+    await update({ mitm: { enabled: true } });
+    vi.clearAllMocks();
+    deps.mitm.stop.mockRejectedValueOnce(new Error('still listening'));
+    await expect(invokeIpc('settings:reset')).rejects.toThrow('still listening');
+    expect(getSettingsManager().getSettings().mitm.enabled).toBe(true);
+    expect(deps.mitm.running).toBe(true);
+    expect(deps.windowManager.syncGameWindowProxy).not.toHaveBeenCalled();
+  });
+
+  it('retries the same configuration if the proxy failed at startup', async () => {
+    getSettingsManager().updateSettings({ mitm: { enabled: true } });
+    await update({ mitm: { enabled: true } });
+    expect(deps.mitm.running).toBe(true);
+  });
+
+  it('restores direct capture when applying a new proxy to the window fails', async () => {
+    deps.windowManager.syncGameWindowProxy.mockRejectedValueOnce(new Error('route failed'));
+    const result = await update({ mitm: { enabled: true } });
+    expect(result).toEqual({ success: false, error: 'route failed' });
+    expect(getSettingsManager().getSettings().mitm.enabled).toBe(false);
+    expect(deps.mitm.running).toBe(false);
+    expect(deps.windowManager.syncGameWindowProxy).toHaveBeenLastCalledWith(false);
+  });
+
+  it('keeps concurrent reads and changes behind a pending rollback', async () => {
+    const bind = Promise.withResolvers<void>();
+    deps.mitm.start.mockReturnValueOnce(bind.promise);
+    const first = update({ mitm: { enabled: true } });
+    const read = invokeIpc<AppSettings>('settings:get');
+    const second = update({ locale: 'ja-JP' });
+    await vi.waitFor(() => expect(deps.mitm.start).toHaveBeenCalledTimes(1));
+    bind.reject(new Error('EADDRINUSE'));
+
+    expect((await first).success).toBe(false);
+    expect((await read).mitm.enabled).toBe(false);
+    expect(await second).toMatchObject({
+      success: true,
+      data: { locale: 'ja-JP', mitm: { enabled: false } },
+    });
+    expect(getSettingsManager().getSettings().locale).toBe('ja-JP');
   });
 
   it('announces the new answering model when the online switch flips', async () => {
@@ -137,17 +200,24 @@ describe('the settings IPC surface', () => {
     expect(hud.webContents.isDestroyed()).toBe(false);
   });
 
+  it('avoids echoing an older locale to the window that saved it', async () => {
+    const sender = new BrowserWindow();
+    new BrowserWindow();
+    await invokeIpc('settings:update', sender.webContents, { locale: 'ja-JP' });
+    await invokeIpc('settings:reset', sender.webContents);
+    expect(messagesOn('locale-changed')).toEqual(['ja-JP', 'zh-CN']);
+  });
+
   it('reports a rejected value instead of throwing at the renderer', async () => {
     const result = await update({ locale: 'klingon' });
 
-    expect(result.success).toBe(false);
-    expect(result.error).toBeTruthy();
+    expect(result).toMatchObject({ success: false, error: expect.stringMatching(/\S/) });
     // The stored settings are untouched by a rejected write.
     expect(getSettingsManager().getSettings().locale).toBe('zh-CN');
   });
 
   it('applies the defaults a reset restored', async () => {
-    getSettingsManager().updateSettings({ log_level: 'debug', ot: { online: true } as never });
+    getSettingsManager().updateSettings({ log_level: 'debug', ot: { online: true } });
 
     const settings = await invokeIpc<Record<string, unknown>>('settings:reset');
 

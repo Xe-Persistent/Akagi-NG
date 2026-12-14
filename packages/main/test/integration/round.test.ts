@@ -6,6 +6,7 @@
  */
 import { beforeAll, describe, expect, it } from 'vitest';
 
+import { STANDARD_RULES } from '../../src/protocol/room-rules.js';
 import { EngineService } from '../../src/services/engine/engine-service.js';
 import { messagesOn, resetSentMessages } from '../electron-stub.js';
 import { hasEngine } from '../engine-availability.js';
@@ -32,7 +33,8 @@ describe('a recorded round', () => {
   it('takes the draw the deal carried and the swap that followed', () => {
     // The deal is held until `ActionChangeTile` arrives, so the round opens from
     // the swapped hand and the dora the swap carries.
-    expect(events.slice(0, 3).map((event) => event.type)).toEqual(['start_kyoku', 'tsumo', 'dora']);
+    expect(events.slice(0, 2).map((event) => event.type)).toEqual(['start_kyoku', 'tsumo']);
+    expect(events[0]).toMatchObject({ type: 'start_kyoku', dora_marker: '8s' });
     expect(round[0]!.name).toBe('ActionNewRound');
     expect(round[1]!.name).toBe('ActionChangeTile');
   });
@@ -89,13 +91,12 @@ describe.skipIf(!hasEngine)('the same round through the engine', () => {
 
     const engine = new EngineService();
     try {
-      await engine.ingest(
-        [{ type: 'start_game', names: ['a', 'b', 'c', 'd'], num_players: 4 }],
-        false,
-        seat,
-      );
+      await engine.ingest({
+        events: [{ type: 'start_game', names: ['a', 'b', 'c', 'd'], num_players: 4 }],
+        session: { seat, rules: STANDARD_RULES },
+      });
       for (const [index, event] of events.entries()) {
-        await engine.ingest([event]);
+        await engine.ingest({ events: [event] });
         publishedAt[index] = messagesOn('engine:recommendations').length;
       }
     } finally {

@@ -103,6 +103,25 @@ describe('the inference client', () => {
     expect(response.candidates).toEqual([]);
   });
 
+  it('keeps real zeroes and drops candidates with invalid probabilities', async () => {
+    const { fetch } = fetchOnce({
+      reaction: { type: 'dahai', pai: '5s' },
+      candidates: [
+        null,
+        { action: 'dahai:5s' },
+        { action: 'dahai:2p', prob: '0.9' },
+        { action: 'dahai:3p', prob: 1.2 },
+        { action: 'dahai:4p', prob: -0.1 },
+        { action: 'dahai:1m', prob: 0.4 },
+        { action: 'reach', prob: 0 },
+      ],
+    });
+    expect((await client(fetch).react('', 0, [])).candidates).toEqual([
+      { action: 'dahai:1m', prob: 0.4 },
+      { action: 'reach', prob: 0 },
+    ]);
+  });
+
   it('never follows a redirect, so the key cannot leak to another host', async () => {
     const { fetch, calls } = fetchOnce({});
 

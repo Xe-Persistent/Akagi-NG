@@ -19,32 +19,17 @@ import type {
   StartKyokuEvent,
   TsumoEvent,
 } from '../shared/schema/mjai.js';
+import type { RoomRules } from './room-rules.js';
 
-/**
- * What one captured frame produced: the game events it carried, plus the facts
- * the session needs (a frame that could not be decoded, whether the events are
- * part of a reconnect replay, and which seat is ours once the game says so).
- */
+/** One live action, optionally preceded by a reconnect history. */
 export interface BridgeOutput {
   events: MJAIEvent[];
-  /**
-   * A frame that was understood as a game message but could not be turned into
-   * events. A frame that carries no liqi message at all is not a failure.
-   */
-  parseFailed?: boolean;
-  /**
-   * The frame replayed a restore's action history, so everything but the last
-   * event describes a position the game has already left. Every bridge knows
-   * this per frame, so the flag is always there.
-   */
-  replayed: boolean;
-  /**
-   * Our seat, on the frame that established the session (the `authGame`
-   * answer). mjai keeps "which player am I" beside the event stream rather than
-   * in it -- the same way `/v3/react` takes a `player_id` next to `events` -- so
-   * nothing in a standard event says who is reading it.
-   */
-  seat?: number;
+  /** Number of events before the last wire action. Only present on a restore. */
+  historyLength?: number;
+  /** Set on a malformed game frame, never on unrelated traffic. */
+  parseFailed?: true;
+  /** The handshake identifies the reader and the room outside the MJAI stream. */
+  session?: { seat: number; rules: RoomRules };
 }
 
 export abstract class BaseBridge {
@@ -195,7 +180,7 @@ export abstract class BaseBridge {
   }
 
   /**
-   * A win. `target` is the player who dealt in, or null for a self-draw. The
+   * A win. `target` is the player who dealt in, or the winner for a self-draw. The
    * deltas come from the game itself, because a mode may settle them its own way
    * (xuezhan hands the winner the riichi pot, so they do not sum to zero).
    */

@@ -97,6 +97,34 @@ describe('MajsoulBridge', () => {
       });
     });
 
+    it('matches names by account even if players are not listed in seat order', () => {
+      const bridge = new MajsoulBridge();
+      bridge.parse(
+        requestFrame(
+          '.lq.FastTest.authGame',
+          1,
+          encodeMessage('ReqAuthGame', { account_id: ACCOUNT_ID }),
+        ),
+      );
+      const output = bridge.parse(
+        responseFrame(
+          1,
+          encodeMessage('ResAuthGame', {
+            seat_list: [2, 3, ACCOUNT_ID],
+            players: [
+              { account_id: ACCOUNT_ID, nickname: 'me' },
+              { account_id: 2, nickname: 'first' },
+            ],
+          }),
+        ),
+      );
+      expect(output.events[0]).toMatchObject({ names: ['first', 'Player1', 'me'] });
+    });
+
+    it('does not start an engine when the handshake has no seat for the account', () => {
+      expect(authenticated([2, 3, 4], [])).toEqual({ events: [], parseFailed: true });
+    });
+
     it('reports sanma as three seats', () => {
       const output = authenticated([22222, ACCOUNT_ID, 44444], ['a', 'me', 'c']);
 
@@ -143,9 +171,36 @@ describe('MajsoulBridge', () => {
         ),
       );
       // Nothing in a standard event names the reader, so it travels next to them.
-      expect(answer.seat).toBe(1);
+      expect(answer.session?.seat).toBe(1);
       expect(answer.events[0]).not.toHaveProperty('id');
-      expect(bridge.parse(Buffer.from([42, 0, 0, 0])).seat).toBeUndefined();
+      expect(bridge.parse(Buffer.from([42, 0, 0, 0])).session).toBeUndefined();
+    });
+
+    it('carries the room rules beside the events, before any hand is dealt', () => {
+      const bridge = new MajsoulBridge();
+      bridge.parse(
+        requestFrame(
+          '.lq.FastTest.authGame',
+          1,
+          encodeMessage('ReqAuthGame', { account_id: ACCOUNT_ID }),
+        ),
+      );
+
+      const answer = bridge.parse(
+        responseFrame(
+          1,
+          encodeMessage('ResAuthGame', {
+            seat_list: [ACCOUNT_ID, 22222, 33333, 44444],
+            game_config: { mode: { detail_rule: { xuezhandaodi: 1 } } },
+          }),
+        ),
+      );
+      // The room, not a tile: known at the handshake, so a consumer can decide
+      // up front instead of inferring it from what a later frame contains.
+      expect(answer.session?.rules).toMatchObject({
+        is3p: false,
+      });
+      expect(bridge.parse(Buffer.from([42, 0, 0, 0])).session).toBeUndefined();
     });
   });
 
@@ -184,6 +239,62 @@ describe('MajsoulBridge', () => {
     });
   });
 
+  it('announces all new indicators before the draw or declaration they affect', () => {
+    const { bridge } = openRound();
+    const draw = bridge.parse(
+      actionFrame('ActionDealTile', { seat: 0, tile: '4s', doras: ['1s', '4z', '6s'] }),
+    );
+    expect(draw.events).toEqual([
+      { type: 'dora', dora_marker: 'N' },
+      { type: 'dora', dora_marker: '6s' },
+      { type: 'tsumo', actor: 0, pai: '4s' },
+    ]);
+    const discard = bridge.parse(
+      actionFrame('ActionDiscardTile', {
+        seat: 0,
+        tile: '4s',
+        is_liqi: true,
+        doras: ['1s', '4z', '6s', '1z'],
+      }),
+    );
+    expect(discard.events).toMatchObject([
+      { type: 'dora', dora_marker: 'E' },
+      { type: 'reach' },
+      { type: 'dahai' },
+    ]);
+  });
+
+  it('drops a stale exchange when a different deal or settlement arrives', () => {
+    for (const frame of [
+      actionFrame('ActionNewRound', { tiles: ROUND_TILES, scores: [25000, 25000, 25000, 25000] }),
+      actionFrame('ActionLiuJu', { type: 1 }),
+    ]) {
+      const { bridge } = openRound();
+      bridge.parse(
+        actionFrame('ActionNewRound', {
+          tiles: ROUND_TILES,
+          scores: [25000, 25000, 25000, 25000],
+          operation: { operation_list: [{ type: 12 }] },
+        }),
+      );
+      bridge.parse(frame);
+      expect(bridge.parse(actionFrame('ActionChangeTile', { doras: ['8s'] })).events).toEqual([]);
+    }
+  });
+
+  it.each([
+    { type: 1, tiles: ['1p', '1p', '1p'], froms: [0, 1, 2] },
+    { type: 1, tiles: ['1p', '1p'], froms: [0, 1] },
+    { type: 2, tiles: ['1p', '1p', '1p'], froms: [0, 0, 1] },
+    { type: 9, tiles: ['1p', '1p', '1p'], froms: [0, 0, 1] },
+  ])('rejects an invalid meld before spending tiles', (meld) => {
+    const { bridge } = openRound();
+    expect(bridge.parse(actionFrame('ActionChiPengGang', meld))).toEqual({
+      events: [],
+      parseFailed: true,
+    });
+  });
+
   describe('a frame it cannot read', () => {
     it('reports a parse failure instead of a partial event', () => {
       const { bridge } = openRound();
@@ -202,7 +313,7 @@ describe('MajsoulBridge', () => {
       const output = bridge.parse(Buffer.from([42, 0, 0, 0]));
 
       expect(output.parseFailed).toBeFalsy();
-      expect(output.replayed).toBe(false);
+      expect(output.historyLength).toBeUndefined();
       expect(output.events).toEqual([]);
     });
   });

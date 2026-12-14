@@ -1,20 +1,17 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  describeCandidate,
+  describeRecommendation,
   type EngineAction,
-  type EngineDecision,
   mapDecisionToRecommendations,
+  type RankedDecision,
 } from '../../src/services/engine/recommendation-mapper.js';
 
 const context = { playerId: 0, lastDrawnTile: '4p', lastDiscardTile: '3p' };
 
-/** A decision whose only candidate is `action`, with the confidence given. */
-function decide(action: EngineAction, confidence: number): EngineDecision {
-  return { action, candidates: [[action, confidence]], logits: [], forced: false };
-}
-
 function map(action: EngineAction, confidence = 0.5) {
-  return mapDecisionToRecommendations(decide(action, confidence), context);
+  return mapDecisionToRecommendations({ candidates: [[action, confidence]] }, context);
 }
 
 describe('mapping an engine decision to the HUD vocabulary', () => {
@@ -67,16 +64,36 @@ describe('mapping an engine decision to the HUD vocabulary', () => {
     expect(map({ type: 'pass' })[0]!.action).toBe('none');
   });
 
+  it('keeps missing confidence distinct from zero in the HUD and logs', () => {
+    const decision: RankedDecision = {
+      candidates: [
+        [{ type: 'dahai', pai: '9p' }, null],
+        [{ type: 'reach' }, 0],
+      ],
+    };
+    const rows = mapDecisionToRecommendations(decision, context);
+    expect(rows.map((row) => row.confidence)).toEqual([null, 0]);
+    expect(rows.map(describeRecommendation)).toEqual(['9p', 'reach@0.00']);
+    expect(decision.candidates.map(describeCandidate)).toEqual(['dahai:9p', 'reach@0.00']);
+  });
+
+  it('never turns an unknown native action into a pass or promotes its runner-up', () => {
+    const native: unknown = {
+      candidates: [
+        [{ type: 'future' }, 0.9],
+        [{ type: 'pass' }, 0.1],
+      ],
+    };
+    expect(mapDecisionToRecommendations(native as RankedDecision, context)).toEqual([]);
+  });
+
   it('keeps the order and confidence the engine gave', () => {
-    const decision: EngineDecision = {
-      action: { type: 'dahai', pai: '9p' },
+    const decision: RankedDecision = {
       candidates: [
         [{ type: 'dahai', pai: '9p' }, 0.6],
         [{ type: 'reach', pai: '3s' }, 0.3],
         [{ type: 'pass' }, 0.1],
       ],
-      logits: [],
-      forced: false,
     };
 
     const mapped = mapDecisionToRecommendations(decision, context);
@@ -86,8 +103,7 @@ describe('mapping an engine decision to the HUD vocabulary', () => {
   });
 
   it('hangs the riichi lookahead on the reach row only', () => {
-    const decision: EngineDecision = {
-      ...decide({ type: 'reach', pai: '3s' }, 0.7),
+    const decision: RankedDecision = {
       candidates: [
         [{ type: 'reach', pai: '3s' }, 0.7],
         [{ type: 'dahai', pai: '9p' }, 0.2],
@@ -108,8 +124,8 @@ describe('mapping an engine decision to the HUD vocabulary', () => {
   });
 
   it('drops lookahead rows without a tile', () => {
-    const decision: EngineDecision = {
-      ...decide({ type: 'reach', pai: '3s' }, 0.7),
+    const decision: RankedDecision = {
+      candidates: [[{ type: 'reach', pai: '3s' }, 0.7]],
       riichi_lookahead: [{ pai: '', prob: 0.9 }],
     };
 
@@ -117,8 +133,8 @@ describe('mapping an engine decision to the HUD vocabulary', () => {
   });
 
   it('caps the lookahead at what the HUD renders', () => {
-    const decision: EngineDecision = {
-      ...decide({ type: 'reach', pai: '3s' }, 0.7),
+    const decision: RankedDecision = {
+      candidates: [[{ type: 'reach', pai: '3s' }, 0.7]],
       riichi_lookahead: ['1m', '2m', '3m', '4m', '5m', '6m', '7m'].map((pai, i) => ({
         pai,
         prob: 1 - i / 10,

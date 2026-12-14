@@ -37,7 +37,7 @@ describe('a plain four-player win', () => {
     );
 
     expect(types(events)).toEqual(['hora', 'end_kyoku']);
-    // 2z is the descriptor's code for south; the event uses the mjai code.\n    expect(events[0]).toMatchObject({ actor: 1, target: 1, pai: 'S', deltas });
+    expect(events[0]).toMatchObject({ actor: 1, target: 1, pai: 'S', deltas });
   });
 
   it('charges a ron to the seat that discarded last', () => {
@@ -51,6 +51,25 @@ describe('a plain four-player win', () => {
       target: 2,
       pai: 'S',
     });
+  });
+
+  it('does not invent a tsumo or reuse a discarded tile after another draw', () => {
+    const ron = actionFrame('ActionHule', { hules: [win(1, false)] });
+    expect(types(replay(ron))).toEqual(['end_kyoku']);
+    const events = replay(
+      actionFrame('ActionDiscardTile', { seat: 2, tile: '2z' }),
+      actionFrame('ActionDealTile', { seat: 3 }),
+      ron,
+    );
+    expect(types(events)).toEqual(['dahai', 'tsumo', 'end_kyoku']);
+  });
+
+  it('charges a North extraction to the declarer even when the win is flagged zimo', () => {
+    const events = replay(
+      actionFrame('ActionBaBei', { seat: 0 }),
+      actionFrame('ActionHule', { hules: [win(1, true, '4z')] }),
+    );
+    expect(events[1]).toMatchObject({ type: 'hora', actor: 1, target: 0, pai: 'N' });
   });
 
   it('reports every win of a double ron', () => {
@@ -69,8 +88,7 @@ describe('a plain four-player win', () => {
   });
 
   it('carries the table after the win, not the one before it', () => {
-    // Confirmed on a plain four-player capture (`logs/akagi_20261019_130714.log`,
-    // a rinshan tsumo): `oldScores + deltaScores === scores`.
+    // Confirmed on a plain four-player capture: `oldScores + deltaScores === scores`.
     const [hora] = replay(
       actionFrame('ActionHule', {
         hules: [win(1, true)],
@@ -172,6 +190,22 @@ describe('an exhaustive draw', () => {
 
 describe('a riichi the round ended on', () => {
   const riichi = actionFrame('ActionDiscardTile', { seat: 0, tile: '5p', is_liqi: true });
+
+  it('recognizes double riichi with only is_wliqi present and voids it on ron', () => {
+    const double = actionFrame('ActionDiscardTile', { seat: 0, tile: '2z', is_wliqi: true });
+    expect(types(replay(double, actionFrame('ActionDealTile', { seat: 1 })))).toEqual([
+      'reach',
+      'dahai',
+      'reach_accepted',
+      'tsumo',
+    ]);
+    expect(types(replay(double, actionFrame('ActionHule', { hules: [win(1, false)] })))).toEqual([
+      'reach',
+      'dahai',
+      'hora',
+      'end_kyoku',
+    ]);
+  });
 
   it('stands when someone else draws the win', () => {
     const events = replay(

@@ -6,7 +6,7 @@ export interface ReactCandidate {
   prob: number;
 }
 
-/** `POST /v3/react`. `candidates[0]` corresponds to `reaction`. */
+/** `POST /v3/react`. The ranking can be absent or incomplete after validation. */
 export interface ReactResponse {
   reaction: Record<string, unknown> | null;
   candidates: ReactCandidate[];

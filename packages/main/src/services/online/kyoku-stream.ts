@@ -10,7 +10,7 @@ const HIDDEN_HAND: readonly string[] = Array.from({ length: MAHJONG.TEHAI_SIZE }
 export const MAX_API_EVENTS = 512;
 
 /** One mjai event as it goes on the wire. */
-export type ApiEvent = Record<string, unknown>;
+type ApiEvent = Record<string, unknown>;
 
 /**
  * The per-kyoku window uploaded to `/v3/react`.
@@ -23,10 +23,6 @@ export type ApiEvent = Record<string, unknown>;
  */
 export class KyokuStream {
   private events: MJAIEvent[] = [];
-
-  public get empty(): boolean {
-    return this.events.length === 0;
-  }
 
   public accumulate(event: MJAIEvent): void {
     if (event.type === 'start_game') {
@@ -67,7 +63,12 @@ export function buildApiEvents(
   if (first?.type !== 'start_game') return null;
   if (!events.some((event) => event.type === 'start_kyoku')) return null;
 
-  return events.map((event) => shapeEvent(event, seat, is3p));
+  const shaped = events.map((event) => shapeEvent(event, seat, is3p));
+  // /v3/react answers the final event. A kan can carry its indicators in
+  // the same frame. Keep the stored history in the order the table sent it.
+  const lastAction = events.findLastIndex((event) => event.type !== 'dora');
+  if (lastAction < events.length - 1) shaped.push(...shaped.splice(lastAction, 1));
+  return shaped;
 }
 
 function shapeEvent(event: MJAIEvent, seat: number, is3p: boolean): ApiEvent {

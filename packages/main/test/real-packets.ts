@@ -28,6 +28,17 @@ function readFixture(name: string): RealPacket[] {
 export const actions = readFixture('actions.jsonl');
 export const round = readFixture('round.jsonl');
 
+/**
+ * The same deal as a room would send it when no swap is offered.
+ *
+ * Both recorded deals offer the three-tile exchange, so a deal opens nothing
+ * until the swap that follows it arrives. Stripping the offer is how a test
+ * reaches the plain shape without a second fixture.
+ */
+export function withoutSwap(packet: RealPacket): RealPacket {
+  return { name: packet.name, fields: { ...packet.fields, operation: undefined } };
+}
+
 /** Replays packets through one bridge, the way the capture layer would. */
 export function replay(packets: RealPacket[]): {
   bridge: MajsoulBridge;

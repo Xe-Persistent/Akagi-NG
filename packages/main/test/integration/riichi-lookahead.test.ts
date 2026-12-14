@@ -13,6 +13,7 @@ import { readFileSync } from 'node:fs';
 
 import { beforeAll, describe, expect, it } from 'vitest';
 
+import { STANDARD_RULES } from '../../src/protocol/room-rules.js';
 import { EngineService } from '../../src/services/engine/engine-service.js';
 import type { MJAIEvent } from '../../src/shared/schema/mjai.js';
 import { messagesOn, resetSentMessages } from '../electron-stub.js';
@@ -57,7 +58,13 @@ describe.skipIf(!hasEngineFor(is3p))('a kyoku we declare riichi in', () => {
 
     try {
       for (const event of events) {
-        await engine.ingest([event], false, event.type === 'start_game' ? SEAT : undefined);
+        await engine.ingest({
+          events: [event],
+          session:
+            event.type === 'start_game'
+              ? { seat: SEAT, rules: { ...STANDARD_RULES, is3p } }
+              : undefined,
+        });
       }
     } finally {
       engine.stop();

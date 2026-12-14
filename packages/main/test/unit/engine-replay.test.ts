@@ -9,9 +9,9 @@ import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
 
 import { MajsoulBridge } from '../../src/protocol/majsoul/bridge.js';
+import { ingestCapturedFrame } from '../../src/services/capture/frame-ingest.js';
 import { EngineService } from '../../src/services/engine/engine-service.js';
 import { engineStatus } from '../../src/services/engine-status.js';
-import type { MJAIEvent } from '../../src/shared/schema/mjai.js';
 import { messagesOn, resetSentMessages } from '../electron-stub.js';
 import { hasEngine } from '../engine-availability.js';
 import {
@@ -29,38 +29,30 @@ const restore = JSON.parse(
   readFileSync(new URL('../fixtures/sync-game.json', import.meta.url), 'utf8'),
 ) as RestorePayload;
 
-/** The events a reconnecting client would recover from this game. */
-function replay(): { events: MJAIEvent[]; replayed: boolean } {
-  const bridge = new MajsoulBridge();
-  bridge.parse(
-    requestFrame(
-      '.lq.FastTest.authGame',
-      1,
-      encodeMessage('ReqAuthGame', { account_id: ACCOUNT_ID }),
-    ),
-  );
-  bridge.parse(
-    responseFrame(1, encodeMessage('ResAuthGame', { seat_list: [2, 1, 3, ACCOUNT_ID] })),
-  );
-
-  const [request, response] = restoreFrames('syncGame', restore, 7);
-  bridge.parse(request);
-  const output = bridge.parse(response);
-
-  return { events: output.events, replayed: output.replayed === true };
-}
-
 describe.skipIf(!hasEngine)('a reconnect replay', () => {
-  let engine: EngineService;
+  const engine = new EngineService();
+  const bridge = new MajsoulBridge();
 
   beforeAll(async () => {
-    engine = new EngineService();
-    await engine.ingest(
-      [{ type: 'start_game', names: ['a', 'b', 'c', 'd'], num_players: 4 }],
-      false,
-      SEAT,
+    bridge.parse(
+      requestFrame(
+        '.lq.FastTest.authGame',
+        1,
+        encodeMessage('ReqAuthGame', { account_id: ACCOUNT_ID }),
+      ),
     );
+    const frame = bridge.parse(
+      responseFrame(1, encodeMessage('ResAuthGame', { seat_list: [2, 1, 3, ACCOUNT_ID] })),
+    );
+    expect(frame.session?.seat).toBe(SEAT);
+    await engine.ingest(frame);
   }, 30_000);
+
+  async function replay(payload: RestorePayload) {
+    const [request, response] = restoreFrames('syncGame', payload, 7);
+    bridge.parse(request);
+    await ingestCapturedFrame(engine, bridge, response, 'CDP');
+  }
 
   it('loads the model, otherwise the rest would be vacuous', () => {
     expect(engineStatus.get().model).toBe('ready');
@@ -69,13 +61,7 @@ describe.skipIf(!hasEngine)('a reconnect replay', () => {
   it('publishes one recommendation, for the state the replay ends in', async () => {
     resetSentMessages();
 
-    const { events, replayed } = replay();
-    expect(replayed).toBe(true);
-    // The history ends on the discard whose operation offers us a call.
-    expect(events.at(-1)).toMatchObject({ type: 'dahai', actor: 2, pai: '4p' });
-
-    if (replayed) engineStatus.notice('syncing');
-    await engine.ingest(events, replayed);
+    await replay(restore);
 
     expect(messagesOn('engine:recommendations')).toHaveLength(1);
 
@@ -84,4 +70,20 @@ describe.skipIf(!hasEngine)('a reconnect replay', () => {
       .filter(Boolean);
     expect(notices).toContain('syncing');
   }, 30_000);
+  it.each([
+    { name: 'ActionUnknownToThisBuild' },
+    { name: 'ActionDealTile', data: '////' },
+    { name: 'ActionMJStart' },
+    { name: 'ActionGangResult' },
+  ])(
+    'does not answer an earlier discard when the final action is $name',
+    async (action) => {
+      const copy = structuredClone(restore);
+      copy.game_restore!.actions!.push(action);
+      resetSentMessages();
+      await replay(copy);
+      expect(messagesOn('engine:recommendations')).toHaveLength(0);
+    },
+    30_000,
+  );
 });

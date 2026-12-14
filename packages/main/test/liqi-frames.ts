@@ -95,9 +95,8 @@ export interface RestorePayload {
 }
 
 /**
- * A reconnect answer carrying a `game_restore`. The action payloads stay base64
- * inside the protobuf, exactly as the server stores them -- unlike a live
- * `ActionPrototype`, they are not scrambled.
+ * A reconnect answer carrying a `game_restore`. The fixture stores binary payloads
+ * as base64. On the wire these bytes are already unscrambled.
  */
 export function restoreFrames(
   game: 'syncGame' | 'enterGame',

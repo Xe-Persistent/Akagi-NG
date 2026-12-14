@@ -13,6 +13,7 @@ import { readFileSync } from 'node:fs';
 
 import { beforeAll, describe, expect, it } from 'vitest';
 
+import { STANDARD_RULES } from '../../src/protocol/room-rules.js';
 import { EngineService } from '../../src/services/engine/engine-service.js';
 import type { MJAIEvent } from '../../src/shared/schema/mjai.js';
 import { messagesOn, resetSentMessages } from '../electron-stub.js';
@@ -50,7 +51,10 @@ describe.skipIf(!hasEngineFor(is3p))('a kakan nobody robs', () => {
     try {
       for (const [index, event] of events.entries()) {
         const seat = event.type === 'start_game' ? SEAT : undefined;
-        await engine.ingest([event], false, seat);
+        await engine.ingest({
+          events: [event],
+          session: seat === undefined ? undefined : { seat, rules: { ...STANDARD_RULES, is3p } },
+        });
         publishedAt[index] = messagesOn('engine:recommendations').length;
       }
     } finally {
@@ -146,7 +150,10 @@ describe.skipIf(!hasEngineFor(is3p))('a kakan of our own', () => {
         // leaves every tile masked: enough to prove when the service asks, and
         // deliberately not enough to say anything about the answer.
         const seat = event.type === 'start_game' ? 2 : undefined;
-        await engine.ingest([event], false, seat);
+        await engine.ingest({
+          events: [event],
+          session: seat === undefined ? undefined : { seat, rules: { ...STANDARD_RULES, is3p } },
+        });
         publishedAt[index] = messagesOn('engine:recommendations').length;
       }
     } finally {

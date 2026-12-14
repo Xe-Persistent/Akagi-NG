@@ -1,8 +1,9 @@
 import { createLogger } from '../../logging/index.js';
-import { MAHJONG } from '../../shared/schema/mahjong.js';
+import { MELD_TILE_COUNTS } from '../../shared/schema/mahjong.js';
 import type {
+  CandidateAction,
   EngineAction,
-  EngineDecision,
+  RankedDecision,
   RiichiLookaheadCandidate,
 } from '../engine/recommendation-mapper.js';
 import { InferenceClient, InferenceError } from './inference-client.js';
@@ -27,8 +28,14 @@ const BREAKER_THRESHOLD = 2;
 const REACH_RETRY_FALLBACK_MS = 400;
 const REACH_RETRY_MAX_MS = 1_000;
 
-export type CloudFallbackReason =
-  'disabled' | 'breaker-open' | 'request-failed' | 'null-reaction' | 'reach-failed' | 'unmappable';
+type CloudFallbackReason =
+  | 'disabled'
+  | 'incomplete'
+  | 'breaker-open'
+  | 'request-failed'
+  | 'null-reaction'
+  | 'reach-failed'
+  | 'unmappable';
 
 /** The discard a reach will declare with, plus the model's own tile ranking. */
 interface ReachResolution {
@@ -37,27 +44,24 @@ interface ReachResolution {
 }
 
 /** What the decision path did: a cloud answer, a local fallback, or nothing. */
-export type CloudDecisionResult =
-  | { kind: 'cloud'; decision: EngineDecision; model: string | null }
+type CloudDecisionResult =
+  | { kind: 'cloud'; decision: RankedDecision; model: string | null }
   | { kind: 'local'; reason: CloudFallbackReason; fallbackUsed: boolean; circuitOpen: boolean }
   | { kind: 'cancelled' };
 
-export interface CloudDecisionInput {
-  /** The shaped per-kyoku stream; `events[last]` is the decision point. */
-  events: unknown[];
+interface CloudDecisionInput {
+  signal: AbortSignal;
+  /** Shape the kyoku only when an online request can actually run. */
+  buildEvents: () => unknown[] | null;
   seat: number;
   is3p: boolean;
-  /**
-   * Names the tiles behind a coarse top-k call label (`pon`, `chi_low`, `kan`).
-   * Without it those rows reach the HUD as a bare label.
-   */
-  resolveCall?: (label: string) => EngineAction[];
+  /** Names the tiles behind a coarse top-k call label (`pon`, `chi_low`, `kan`). */
+  resolveCall: (label: string) => EngineAction[];
   /**
    * The losing seat when a win is allowed at this decision point: our own seat
-   * for a tsumo, the discarder for a ron. Absent means nobody can win here.
-   * Without it a bare `hora` label cannot say which win it means.
+   * for a tsumo, the discarder for a ron. Null means nobody can win here.
    */
-  winTarget?: number;
+  winTarget: number | null;
 }
 
 interface CloudDecisionDeps {
@@ -89,8 +93,6 @@ export class CloudDecisionService {
   private appliedSignature = '';
   private failures = 0;
   private retryAt = 0;
-  private generation = 0;
-  private inFlight: AbortController | null = null;
 
   public constructor(deps: CloudDecisionDeps) {
     this.getConfig = deps.getConfig;
@@ -107,43 +109,40 @@ export class CloudDecisionService {
 
   /** True while the breaker is holding calls back. */
   public get circuitOpen(): boolean {
-    return !this.allowsCall();
-  }
-
-  /** A stop or a disconnect: the answer in flight is no longer worth waiting for. */
-  public cancel(): void {
-    this.generation += 1;
-    this.inFlight?.abort();
-    this.inFlight = null;
+    return this.now() < this.retryAt;
   }
 
   public async decide(input: CloudDecisionInput): Promise<CloudDecisionResult> {
     const config = this.getConfig();
     if (!isConfigured(config)) {
       this.dropClient();
-      return local('disabled');
+      return this.local('disabled');
     }
 
     const client = this.reconcile(config);
-    if (!this.allowsCall()) {
+    if (this.circuitOpen) {
       // Silent until now, which made a game played entirely against the breaker
       // look the same as one that never tried at all.
       logger.debug(
-        `Online inference skipped: breaker closed for another ` +
+        `Online inference skipped: breaker open for another ` +
           `${Math.max(0, Math.ceil((this.retryAt - this.now()) / 1000))}s.`,
       );
-      return local('breaker-open', true, true);
+      return this.local('breaker-open');
     }
 
-    const generation = this.generation;
-    const controller = new AbortController();
-    this.inFlight = controller;
+    const events = input.buildEvents();
+    if (!events) {
+      logger.debug('Online inference skipped: the kyoku window is incomplete');
+      return this.local('incomplete');
+    }
+
+    const { signal } = input;
     const model = (input.is3p ? config.model3p : config.model4p).trim();
     const startedAt = this.now();
 
     try {
-      const response = await client.react(model, input.seat, input.events, controller.signal);
-      if (generation !== this.generation) return { kind: 'cancelled' };
+      const response = await client.react(model, input.seat, events, signal);
+      if (signal.aborted) return { kind: 'cancelled' };
 
       this.recordSuccess();
       logger.debug(
@@ -151,47 +150,28 @@ export class CloudDecisionService {
           `candidates=${response.candidates.length} (${this.now() - startedAt}ms)`,
       );
 
-      return await this.resolveResponse(
-        response,
-        input,
-        client,
-        model,
-        controller.signal,
-        generation,
-      );
+      return await this.resolveResponse(response, input, events, client, model);
     } catch (error) {
-      if (generation !== this.generation) return { kind: 'cancelled' };
-      if (error instanceof InferenceError && error.kind === 'cancelled') {
-        return { kind: 'cancelled' };
-      }
-      const inference =
-        error instanceof InferenceError
-          ? error
-          : new InferenceError('network', 'cloud decision failed');
+      if (signal.aborted) return { kind: 'cancelled' };
+      const message = error instanceof InferenceError ? error.message : 'cloud decision failed';
       const backoff = this.recordFailure();
-      logger.warn(
+      const retry =
         backoff > 0
-          ? `Online inference unavailable (${inference.message}). Using the local model ` +
-              `and skipping the service for ${Math.round(backoff / 1000)}s.`
-          : `Online inference unavailable (${inference.message}). Using the local model ` +
-              `for this decision; the next one tries the service again.`,
-      );
-      // What the breaker actually is, not what this failure alone would imply:
-      // a first failure leaves it closed and the HUD shows amber.
-      return local('request-failed', true, this.circuitOpen);
-    } finally {
-      if (this.inFlight === controller) this.inFlight = null;
+          ? `Skipping the service for ${Math.round(backoff / 1000)}s.`
+          : 'Retrying on the next decision.';
+      logger.warn(`Online inference unavailable (${message}). Using the local model. ${retry}`);
+      return this.local('request-failed');
     }
   }
 
   private async resolveResponse(
     response: ReactResponse,
     input: CloudDecisionInput,
+    events: unknown[],
     client: InferenceClient,
     model: string,
-    signal: AbortSignal,
-    generation: number,
   ): Promise<CloudDecisionResult> {
+    const { signal } = input;
     const reaction = response.reaction;
     if (!reaction) {
       // The server was reachable but sees no legal action while the local gate
@@ -199,27 +179,25 @@ export class CloudDecisionService {
       logger.warn(
         'Cloud returned a null reaction where the local model can act. Using the local model.',
       );
-      return local('null-reaction', true, false);
+      return this.local('null-reaction');
     }
 
     let reachDiscard: string | undefined;
     let reachLookahead: RiichiLookaheadCandidate[] = [];
+    // Only a reach the server itself recommended is followed up, because the
+    // follow-up is a second billed request. A runner-up `reach` in the top-k is
+    // therefore left without a lookahead, unlike the local engine which pays a
+    // forward pass rather than a request. Missing is honest here: substituting
+    // the local model's estimate would put one model's numbers under another
+    // model's name.
     if (reaction.type === 'reach') {
-      const resolved = await this.resolveReachDiscard(
-        client,
-        model,
-        input.seat,
-        input.events,
-        signal,
-      );
-      if (generation !== this.generation) return { kind: 'cancelled' };
+      const resolved = await this.resolveReachDiscard(client, model, input.seat, events, signal);
+      if (signal.aborted) return { kind: 'cancelled' };
       if (!resolved) {
         logger.warn(
           'Cloud reach had no discard. Dropping the cloud answer for the local decision.',
         );
-        // The follow-up may have been what opened the breaker; report the state
-        // as it actually stands rather than assuming the breaker is healthy.
-        return local('reach-failed', true, this.circuitOpen);
+        return this.local('reach-failed');
       }
       reachDiscard = resolved.discard;
       reachLookahead = resolved.lookahead;
@@ -234,7 +212,7 @@ export class CloudDecisionService {
       logger.warn(
         `Cannot map the cloud reaction (type=${String(reaction.type)}). Using the local model.`,
       );
-      return local('unmappable', true, false);
+      return this.local('unmappable');
     }
     // The declaration-tile candidates are the online model's own ranking, taken
     // from the follow-up call. A local lookahead would be a different model's
@@ -260,22 +238,20 @@ export class CloudDecisionService {
     signal: AbortSignal,
   ): Promise<ReachResolution | null> {
     const followUp = [...events, { type: 'reach', actor: seat }];
-    for (let attempt = 0; attempt < 2; attempt += 1) {
+    for (let attempt = 0; attempt < 2 && !signal.aborted; attempt += 1) {
       try {
         const response = await client.react(model, seat, followUp, signal);
-        this.recordSuccess();
         const reaction = response.reaction;
-        if (reaction?.type !== 'dahai' || typeof reaction.pai !== 'string') return null;
-        return { discard: reaction.pai, lookahead: declarationTiles(response.candidates) };
+        if (reaction?.type !== 'dahai' || !isTile(reaction.pai)) return null;
+        // The HUD draws the ranking in place of the discard. Never let a
+        // surviving runner-up hide the actual declaration tile.
+        const tiles = declarationTiles(response.candidates);
+        return { discard: reaction.pai, lookahead: tiles[0]?.pai === reaction.pai ? tiles : [] };
       } catch (error) {
-        const inference =
-          error instanceof InferenceError
-            ? error
-            : new InferenceError('network', 'reach follow-up failed');
         if (signal.aborted) return null;
-        if (inference.status === 429) {
+        if (error instanceof InferenceError && error.status === 429) {
           if (attempt > 0) return null;
-          await pause(retryDelay(inference.retryAfterMs), signal);
+          await pause(retryDelay(error.retryAfterMs), signal);
           continue;
         }
         this.recordFailure();
@@ -296,7 +272,7 @@ export class CloudDecisionService {
     this.recordSuccess();
     logger.info(
       `Online inference configured: ${this.client.host}, ` +
-        `timeout ${this.client.reactTimeoutMs}ms, key ***${config.apiKey.slice(-4) || '----'}`,
+        `timeout ${this.client.reactTimeoutMs}ms, key ***${config.apiKey.slice(-4)}`,
     );
     return this.client;
   }
@@ -309,8 +285,13 @@ export class CloudDecisionService {
     logger.info('Online inference disabled, using the local model.');
   }
 
-  private allowsCall(): boolean {
-    return this.now() >= this.retryAt;
+  private local(reason: CloudFallbackReason): CloudDecisionResult {
+    return {
+      kind: 'local',
+      reason,
+      fallbackUsed: reason !== 'disabled' && reason !== 'incomplete',
+      circuitOpen: this.circuitOpen,
+    };
   }
 
   private recordSuccess(): void {
@@ -349,20 +330,8 @@ function isConfigured(config: OnlineConfig): boolean {
   return config.enabled && config.baseUrl.trim().length > 0 && config.apiKey.trim().length > 0;
 }
 
-function local(
-  reason: CloudFallbackReason,
-  fallbackUsed = false,
-  circuitOpen = false,
-): CloudDecisionResult {
-  return { kind: 'local', reason, fallbackUsed, circuitOpen };
-}
-
 function retryDelay(retryAfterMs: number | null): number {
-  // The null check is what narrows the type: `Number.isFinite` is not a guard.
-  if (retryAfterMs === null || !Number.isFinite(retryAfterMs)) {
-    return REACH_RETRY_FALLBACK_MS;
-  }
-  return Math.min(REACH_RETRY_MAX_MS, Math.max(0, retryAfterMs));
+  return Math.min(REACH_RETRY_MAX_MS, retryAfterMs ?? REACH_RETRY_FALLBACK_MS);
 }
 
 /** Sleep, but wake immediately when the request is cancelled. */
@@ -382,16 +351,9 @@ function pause(ms: number, signal: AbortSignal): Promise<void> {
 // ===== Reaction mapping =====
 
 /** Everything a coarse reaction needs beyond the wire data to become a HUD row. */
-export interface CloudMappingContext {
+interface CloudMappingContext extends Pick<CloudDecisionInput, 'resolveCall' | 'winTarget'> {
   /** The discard the follow-up call named, when the reaction is a reach. */
   reachDiscard?: string;
-  /** Names the tiles behind a coarse top-k call label (`pon`, `chi_low`, `kan`). */
-  resolveCall?: (label: string) => EngineAction[];
-  /**
-   * The losing seat when a win is allowed right now: our own seat for a tsumo,
-   * the discarder for a ron. Absent means no win can be named here.
-   */
-  winTarget?: number;
 }
 
 /**
@@ -401,49 +363,59 @@ export interface CloudMappingContext {
 export function mapCloudDecision(
   reaction: Record<string, unknown>,
   candidates: ReactCandidate[],
-  context: CloudMappingContext = {},
-): EngineDecision | null {
+  context: CloudMappingContext,
+): RankedDecision | null {
   const action = reactionToAction(reaction, context);
   if (!action) return null;
 
-  const rows: [EngineAction, number][] = [[action, candidates[0]?.prob ?? 1]];
-  const seen = new Set([signature(action)]);
-  // A coarse label for the move the reaction already spelled out is the same
-  // row, not a second, tile-less one.
-  const covered = new Set(hasDetail(action) ? [action.type] : []);
-
-  for (const candidate of candidates.slice(1)) {
-    for (const mapped of actionsFor(candidate.action, context)) {
-      if (!hasDetail(mapped) && covered.has(mapped.type)) continue;
-      const key = signature(mapped);
-      if (seen.has(key)) continue;
-      seen.add(key);
-      if (hasDetail(mapped)) covered.add(mapped.type);
+  // Validation may have dropped the first candidate. Match the exact reaction
+  // by label so it never inherits a runner-up's probability.
+  const chosen = actionLabel(action);
+  let confidence: number | null = null;
+  const rows: RankedDecision['candidates'] = [];
+  const seen = new Set<string>();
+  for (const candidate of candidates) {
+    const label = candidate.action === 'nukidora' ? 'kita' : candidate.action;
+    if (seen.has(label)) continue;
+    seen.add(label);
+    if (label === chosen) {
+      confidence = candidate.prob;
+      continue;
+    }
+    for (const mapped of actionsFor(label, context)) {
       rows.push([mapped, candidate.prob]);
     }
   }
 
-  return { action, candidates: rows, logits: [], forced: false };
+  rows.unshift([action, confidence]);
+  return { candidates: rows };
 }
 
-/** A coarse label resolved into everything it can mean, or the bare mapping. */
-function actionsFor(label: string, context: CloudMappingContext): EngineAction[] {
-  const resolve = context.resolveCall;
-  if (resolve) {
-    const resolved = resolve(label);
-    if (resolved.length > 0) return resolved;
-
-    // The layer that knows our hand says the call is not there, so the bare
-    // label would be a card the player cannot act on: `pon` and `chi` name no
-    // tile of their own, and `kan` covers three different kinds.
-    if (CALL_LABELS.has(label)) {
-      logger.debug(`No tiles behind the \`${label}\` label, dropping the row.`);
-      return [];
-    }
+function actionsFor(label: string, context: CloudMappingContext): CandidateAction[] {
+  if (label.startsWith('dahai:')) {
+    const pai = label.slice('dahai:'.length);
+    return isTile(pai) ? [{ type: 'dahai', pai }] : [];
   }
-
-  const mapped = coarseToAction(label, context.winTarget);
-  return mapped ? [mapped] : [];
+  switch (label) {
+    case 'pon':
+    case 'chi_low':
+    case 'chi_mid':
+    case 'chi_high':
+    case 'kan':
+      return context.resolveCall(label);
+    case 'reach':
+      return [{ type: 'reach' }];
+    case 'hora':
+      return context.winTarget === null ? [] : [{ type: 'hora', target: context.winTarget }];
+    case 'ryukyoku':
+      return [{ type: 'kyushu' }];
+    case 'kita':
+      return [{ type: 'kita' }];
+    case 'none':
+      return [{ type: 'pass' }];
+    default:
+      return [];
+  }
 }
 
 /**
@@ -458,7 +430,7 @@ function declarationTiles(candidates: ReactCandidate[]): RiichiLookaheadCandidat
   for (const candidate of candidates) {
     if (!candidate.action.startsWith('dahai:')) continue;
     const pai = candidate.action.slice('dahai:'.length);
-    if (!pai || seen.has(pai)) continue;
+    if (!isTile(pai) || seen.has(pai)) continue;
     seen.add(pai);
     tiles.push({ pai, prob: candidate.prob });
   }
@@ -469,29 +441,31 @@ function reactionToAction(
   reaction: Record<string, unknown>,
   context: CloudMappingContext,
 ): EngineAction | null {
-  const pai = typeof reaction.pai === 'string' ? reaction.pai : '';
-  const consumed = stringList(reaction.consumed);
-
-  switch (reaction.type) {
+  const { type, pai, consumed } = reaction;
+  switch (type) {
     case 'dahai':
-      return pai ? { type: 'dahai', pai } : null;
+      return isTile(pai) ? { type, pai } : null;
     case 'reach':
       // The discard is the second decision; without it a reach stalls autoplay.
       return context.reachDiscard ? { type: 'reach', pai: context.reachDiscard } : null;
     case 'pon':
     case 'chi':
     case 'daiminkan':
-      return pai ? { type: reaction.type, pai, consumed } : null;
-    case 'ankan':
-      return consumed.length > 0 ? { type: 'ankan', consumed } : null;
     case 'kakan':
-      return pai ? { type: 'kakan', pai, consumed } : null;
+    case 'ankan':
+      if (
+        !Array.isArray(consumed) ||
+        consumed.length !== MELD_TILE_COUNTS[type] ||
+        !consumed.every(isTile)
+      ) {
+        return null;
+      }
+      if (type === 'ankan') return { type, consumed };
+      return isTile(pai) ? { type, pai, consumed } : null;
     case 'hora': {
-      // A reaction normally names the loser. When it does not, only the decision
-      // point can: without a win target the reaction cannot be labelled, so it
-      // is dropped rather than guessed into a self-draw.
-      const target = typeof reaction.target === 'number' ? reaction.target : context.winTarget;
-      return typeof target === 'number' ? { type: 'hora', target } : null;
+      const target = context.winTarget;
+      if (target === null || (reaction.target != null && reaction.target !== target)) return null;
+      return { type, target };
     }
     case 'ryukyoku':
       return { type: 'kyushu' };
@@ -505,69 +479,29 @@ function reactionToAction(
   }
 }
 
-/** The labels that only name a call, leaving its tiles to our own hand. */
-const CALL_LABELS = new Set(['pon', 'chi_low', 'chi_mid', 'chi_high', 'kan']);
-
-/**
- * Map a coarse top-k label. `hora` needs a target to say tsumo or ron; the
- * decision point supplies one (our draw, or the seat whose tile we would take),
- * so the row is only mapped when that context exists.
- */
-function coarseToAction(action: string, winTarget?: number): EngineAction | null {
-  if (action.startsWith('dahai:')) {
-    const pai = action.slice('dahai:'.length);
-    return pai ? { type: 'dahai', pai } : null;
-  }
-
-  switch (action) {
-    case 'reach':
-      return { type: 'reach' };
-    case 'pon':
-      return { type: 'pon' };
-    case 'chi_low':
-    case 'chi_mid':
-    case 'chi_high':
-      return { type: 'chi' };
-    case 'kan':
-      return { type: 'daiminkan' };
-    case 'hora':
-      return typeof winTarget === 'number' ? { type: 'hora', target: winTarget } : null;
-    case 'ryukyoku':
-      return { type: 'kyushu' };
-    case 'nukidora':
-    case 'kita':
-      return { type: 'kita' };
-    case 'none':
-      return { type: 'pass' };
+/** The service ranks each chi by the position of the claimed tile. */
+function actionLabel(action: EngineAction): string {
+  switch (action.type) {
+    case 'dahai':
+      return `dahai:${action.pai}`;
+    case 'chi': {
+      const rank = Number(action.pai[0]);
+      const lower = action.consumed.filter((tile) => Number(tile[0]) < rank).length;
+      return lower === 0 ? 'chi_low' : lower === 1 ? 'chi_mid' : 'chi_high';
+    }
+    case 'daiminkan':
+    case 'ankan':
+    case 'kakan':
+      return 'kan';
+    case 'pass':
+      return 'none';
+    case 'kyushu':
+      return 'ryukyoku';
     default:
-      return null;
+      return action.type;
   }
 }
 
-/**
- * One row per action the HUD can show. A discard is identified by its tile and
- * a call by the tiles it takes, so two kans — or a resolved `pon` and the
- * reaction's `pon 5s` — stay distinct rows instead of collapsing into one.
- * Red fives are compared by their base tile: the same call is the same row.
- */
-function signature(action: EngineAction): string {
-  if (action.type === 'dahai') return `dahai:${action.pai ?? ''}`;
-  if (action.consumed?.length) {
-    const tiles = [action.pai ?? '', ...action.consumed]
-      .map((tile) => tile.replace(MAHJONG.RED_FIVE_SUFFIX, ''))
-      .sort()
-      .join('');
-    return `${action.type}:${tiles}`;
-  }
-  return action.type;
-}
-
-/** Whether the row spells out the tiles it takes, not just the action kind. */
-function hasDetail(action: EngineAction): boolean {
-  return action.type === 'dahai' || (action.consumed?.length ?? 0) > 0;
-}
-
-function stringList(value: unknown): string[] {
-  if (!Array.isArray(value)) return [];
-  return value.filter((entry): entry is string => typeof entry === 'string');
+function isTile(value: unknown): value is string {
+  return typeof value === 'string' && /^(?:[1-9][mps]|5[mps]r|[ESWNPFC])$/u.test(value);
 }

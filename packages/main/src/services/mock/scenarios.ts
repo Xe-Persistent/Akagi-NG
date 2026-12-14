@@ -20,9 +20,11 @@ interface EngineSource {
   circuitOpen: boolean;
 }
 
+type RankedRecommendation = Recommendation & { confidence: number };
+
 /** One tick of the mock stream: what the HUD shows and what the engine reports. */
 export interface MockFrame {
-  recommendations: Recommendation[];
+  recommendations: RankedRecommendation[];
   engine_type: RecommendationData['engine_type'];
   fallback_used: boolean;
   circuit_open: boolean;
@@ -34,7 +36,7 @@ export interface MockFrame {
  * keeps the hand it was written for as a comment: without it the suggestions
  * below are unreadable.
  */
-const SCENARIOS: Recommendation[][] = [
+const SCENARIOS: RankedRecommendation[][] = [
   // Scenario 1: a plain discard.
   // Hand: 1m 2m 3m 5m 6m 7m 1p 1p 5p 0p 9p E E W
   [

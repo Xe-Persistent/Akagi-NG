@@ -347,11 +347,14 @@ function parseJsonObject(raw: string): Record<string, unknown> | null {
 
 function parseCandidates(value: unknown): ReactCandidate[] {
   if (!Array.isArray(value)) return [];
-  return value.filter(isRecord).flatMap((row) => {
-    const action = text(row.action);
-    if (!action) return [];
-    return [{ action, prob: Math.min(1, Math.max(0, number(row.prob))) }];
-  });
+  const candidates: ReactCandidate[] = [];
+  for (const row of value) {
+    if (!isRecord(row)) continue;
+    const { action, prob } = row;
+    if (typeof action !== 'string' || !action) continue;
+    if (typeof prob === 'number' && prob >= 0 && prob <= 1) candidates.push({ action, prob });
+  }
+  return candidates;
 }
 
 /** Older servers answer with a per-model map; both shapes collapse to a total. */

@@ -5,6 +5,7 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import type { BridgeOutput } from '../../src/protocol/base-bridge.js';
 import { bridgeManager } from '../../src/protocol/bridge-manager.js';
 import { MajsoulBridge } from '../../src/protocol/majsoul/bridge.js';
 import { ConnectionTracker } from '../../src/services/capture/connection-tracker.js';
@@ -12,13 +13,13 @@ import { ingestCapturedFrame } from '../../src/services/capture/frame-ingest.js'
 import type { EngineService } from '../../src/services/engine/engine-service.js';
 import { engineStatus } from '../../src/services/engine-status.js';
 import { actionFrame, notifyFrame } from '../liqi-frames.js';
-import { actions } from '../real-packets.js';
+import { actions, withoutSwap } from '../real-packets.js';
 
 function fakeEngine() {
   return {
     clientConnected: vi.fn(),
     gameDisconnected: vi.fn(),
-    ingest: vi.fn(async (_events: unknown[]) => {}),
+    ingest: vi.fn(async (_frame: BridgeOutput) => {}),
   };
 }
 
@@ -106,7 +107,9 @@ describe('tracking the game websockets', () => {
 });
 
 describe('a captured frame', () => {
-  const newRound = actions.find((packet) => packet.name === 'ActionNewRound')!;
+  // The real deals offer a three-tile swap and so open nothing until it arrives;
+  // the offer is stripped to keep this about the frame reaching the engine.
+  const newRound = withoutSwap(actions.find((packet) => packet.name === 'ActionNewRound')!);
 
   it('feeds the events it produced to the engine', async () => {
     const engine = fakeEngine();
@@ -119,7 +122,7 @@ describe('a captured frame', () => {
     );
 
     expect(engine.ingest).toHaveBeenCalledTimes(1);
-    expect(engine.ingest.mock.calls[0]![0]).toEqual([
+    expect(engine.ingest.mock.calls[0]![0].events).toEqual([
       expect.objectContaining({ type: 'start_kyoku' }),
     ]);
   });
@@ -154,7 +157,7 @@ describe('a captured frame', () => {
   it('reports a replay so the HUD can say why it is silent', async () => {
     const engine = fakeEngine();
     const replaying = {
-      parse: () => ({ events: [], replayed: true }),
+      parse: () => ({ events: [], historyLength: 0 }),
     } as unknown as MajsoulBridge;
 
     await ingestCapturedFrame(asEngine(engine), replaying, Buffer.alloc(0), 'CDP');

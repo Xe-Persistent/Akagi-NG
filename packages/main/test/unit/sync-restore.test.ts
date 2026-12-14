@@ -1,7 +1,6 @@
 /**
  * A real mid-round reconnect: the `game_restore` our own client was sent with
  * `.lq.FastTest.syncGame` after the connection came back
- * (`logs/akagi_20261019_142612.log`).
  *
  * Plain four-player, East 1, our seat at 3. One kyoku of 125 recorded actions --
  * sixty draws, sixty-two discards, a pon, and the dealer's riichi -- ending on
@@ -16,6 +15,7 @@ import type { BridgeOutput } from '../../src/protocol/base-bridge.js';
 import { MajsoulBridge } from '../../src/protocol/majsoul/bridge.js';
 import type { MJAIEvent } from '../../src/shared/schema/mjai.js';
 import {
+  actionFrame,
   encodeMessage,
   requestFrame,
   responseFrame,
@@ -78,7 +78,7 @@ describe('a reconnect restore', () => {
     const output = replay('syncGame', restore);
 
     expect(output.parseFailed).toBeUndefined();
-    expect(output.replayed).toBe(true);
+    expect(output.historyLength).toBe(125);
     expect(output.events).toHaveLength(126);
     expect(count(output.events, 'start_kyoku')).toBe(1);
     expect(count(output.events, 'tsumo')).toBe(60);
@@ -140,16 +140,87 @@ describe('a reconnect restore', () => {
   it('replays an enterGame that carries a restore the same way', () => {
     const output = replay('enterGame', restore);
 
-    expect(output.replayed).toBe(true);
+    expect(output.historyLength).toBe(125);
     expect(output.events).toHaveLength(126);
   });
 
+  it('keeps the fourth seat from authGame when a snapshot lists only three players', () => {
+    const deal = encodeMessage('ActionNewRound', {
+      ju: 3,
+      tiles: ['1m', '2m', '3m', '4m', '5m', '6m', '7m', '8m', '9m', '1p', '2p', '3p', '4p', '5p'],
+      scores: [25000, 25000, 25000, 25000],
+      doras: ['1s'],
+    });
+    const output = replay('syncGame', {
+      game_restore: {
+        snapshot: { players: [{}, {}, {}] },
+        actions: [{ name: 'ActionNewRound', data: deal.toString('base64') }],
+      },
+    });
+    expect(output.events).toMatchObject([
+      { type: 'start_kyoku', oya: 3 },
+      { type: 'tsumo', actor: 3, pai: '5p' },
+    ]);
+    expect(output.historyLength).toBe(0);
+    expect(output.session).toBeUndefined();
+  });
+
   it('has nothing to replay when entering a table mid-match without a restore', () => {
-    // What a real capture carries on entering a game (`logs/akagi_20261019_130714.log`).
+    // What a real capture carries on entering a game.
     const output = replay('enterGame', { is_end: false, step: 0 });
 
     expect(output.events).toEqual([]);
-    expect(output.replayed).toBeFalsy();
+    expect(output.historyLength).toBeUndefined();
+  });
+
+  it('does not carry a pending declaration into a full replay', () => {
+    const bridge = seated();
+    bridge.parse(actionFrame('ActionDiscardTile', { seat: 2, tile: '3s', is_liqi: true }));
+    const [req, res] = restoreFrames('syncGame', restore, RESTORE_MSG_ID);
+    bridge.parse(req);
+    const output = bridge.parse(res);
+    expect(output.events[0]?.type).toBe('start_kyoku');
+    expect(count(output.events, 'reach_accepted')).toBe(1);
+  });
+
+  it('keeps the final riichi declaration for the first live action', () => {
+    const bridge = seated();
+    const payload = withAction(124, {
+      name: 'ActionDiscardTile',
+      step: 124,
+      data: encodeMessage('ActionDiscardTile', { seat: 2, tile: '4p', is_liqi: true }).toString(
+        'base64',
+      ),
+    });
+    const [req, res] = restoreFrames('syncGame', payload, RESTORE_MSG_ID);
+    bridge.parse(req);
+    const output = bridge.parse(res);
+    expect(output.events.slice(output.historyLength)).toMatchObject([
+      { type: 'reach' },
+      { type: 'dahai' },
+    ]);
+    expect(
+      bridge.parse(actionFrame('ActionDealTile', { seat: 3, tile: '9s' })).events,
+    ).toMatchObject([
+      { type: 'reach_accepted', actor: 2 },
+      { type: 'tsumo', actor: 3 },
+    ]);
+  });
+
+  it('rejects a corrupt opening deal instead of appending its history to the last hand', () => {
+    const output = replay('syncGame', withAction(1, { name: 'ActionNewRound', data: '////' }));
+    expect(output).toEqual({ events: [], parseFailed: true });
+  });
+
+  it('replays the good history but does not expose an earlier action after a bad tile', () => {
+    const payload = structuredClone(restore);
+    payload.game_restore!.actions!.push({
+      name: 'ActionDiscardTile',
+      data: encodeMessage('ActionDiscardTile', { seat: 2, tile: 'zz' }).toString('base64'),
+    });
+    const output = replay('syncGame', payload);
+    expect(output.events).toHaveLength(126);
+    expect(output.historyLength).toBe(126);
   });
 
   it('skips an action it cannot decode instead of losing the rest', () => {

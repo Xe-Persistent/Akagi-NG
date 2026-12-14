@@ -11,7 +11,7 @@ import type { EngineDecision } from './recommendation-mapper.js';
 
 const logger = createLogger('ModelRunner');
 
-export type LoadOutcome =
+type LoadOutcome =
   | { status: 'loaded'; modelName: string }
   | { status: 'missing'; modelPath: string }
   | { status: 'failed'; error: unknown };
@@ -24,11 +24,7 @@ export type LoadOutcome =
 export class ModelRunner {
   private engine: AkagiEngine | null = null;
 
-  public get loaded(): boolean {
-    return this.engine !== null;
-  }
-
-  public async load(seat: number, is3p: boolean): Promise<LoadOutcome> {
+  public async load(seat: number, is3p: boolean, canRobClosedKan: boolean): Promise<LoadOutcome> {
     this.reset();
 
     const settings = getSettingsManager().getSettings();
@@ -50,7 +46,7 @@ export class ModelRunner {
       // The native binding is imported lazily so a missing or unbuilt engine
       // only disables inference instead of crashing the whole application.
       const { AkagiEngine } = await import('@akagi-ng/rust-engine');
-      this.engine = new AkagiEngine(modelBytes, is3p ? 3 : 4, seat);
+      this.engine = new AkagiEngine(modelBytes, is3p ? 3 : 4, seat, canRobClosedKan);
       return { status: 'loaded', modelName };
     } catch (error) {
       return { status: 'failed', error };

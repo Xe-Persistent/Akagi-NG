@@ -1,6 +1,7 @@
 import { createLogger } from '../../logging/index.js';
+import type { BridgeOutput } from '../../protocol/base-bridge.js';
+import { type RoomRules, STANDARD_RULES } from '../../protocol/room-rules.js';
 import { broadcastToWindows } from '../../shared/broadcast.js';
-import { MAHJONG } from '../../shared/schema/mahjong.js';
 import type { MJAIEvent, StartGameEvent } from '../../shared/schema/mjai.js';
 import { engineStatus, type InferenceSource } from '../engine-status.js';
 import { CloudDecisionService } from '../online/cloud-decision.js';
@@ -12,7 +13,7 @@ import { getSettingsManager } from '../settings-manager.js';
 import { ModelRunner } from './model-runner.js';
 import type { EngineDecision, RecommendationData } from './recommendation-mapper.js';
 import {
-  describeAction,
+  describeCandidate,
   describeRecommendation,
   mapDecisionToRecommendations,
 } from './recommendation-mapper.js';
@@ -42,72 +43,73 @@ export class EngineService {
    * frame would feed the engine while the previous decision is still in flight.
    */
   private queue: Promise<void> = Promise.resolve();
+  private connection = new AbortController();
 
   private isMockMode = false;
   private playerId = -1;
-  private is3p = false;
+  /** The room being watched; a plain game until the handshake says otherwise. */
+  private rules: RoomRules = STANDARD_RULES;
 
   /** Lets the mock stream own the HUD, used by `npm run dev:mock`. */
   public setMockMode(enabled: boolean) {
     this.isMockMode = enabled;
   }
 
-  /**
-   * Feeds a batch of mjai events (already converted from the game protocol) into
-   * the engine and answers at decision points.
-   *
-   * @param replayed - the batch is a restore's history: everything but its last
-   * event describes a position the game has already left
-   * @param seat - our seat, when the batch's frame established it (`authGame`);
-   * mjai carries it beside the events rather than in them
-   */
-  public ingest(events: MJAIEvent[], replayed = false, seat?: number): Promise<void> {
-    const run = this.queue.then(() => this.ingestBatch(events, replayed, seat));
+  /** Feed complete frames in order, including the events of a reconnect. */
+  public ingest(frame: BridgeOutput): Promise<void> {
+    if (frame.session) this.cancelPending();
+    // Bind the signal at enqueue time. A queued frame belongs to this connection
+    // even if the previous request is still in flight when we disconnect.
+    const { signal } = this.connection;
+    const run = this.queue.then(() => this.ingestFrame(frame, signal));
     // Keep the chain alive after a failure; the caller still sees it.
     this.queue = run.catch(() => {});
     return run;
   }
 
-  private async ingestBatch(events: MJAIEvent[], replayed: boolean, seat?: number): Promise<void> {
-    // The mock stream publishes on its own; a captured game interleaving with it
-    // would make the HUD flicker between two sources. No model is loaded either.
-    if (this.isMockMode) return;
+  private cancelPending(): void {
+    this.connection.abort();
+    this.connection = new AbortController();
+  }
 
-    if (seat !== undefined) this.playerId = seat;
+  private async ingestFrame(
+    { events, session, historyLength = 0 }: BridgeOutput,
+    signal: AbortSignal,
+  ): Promise<void> {
+    if (this.isMockMode || signal.aborted) return;
+    if (session) {
+      this.playerId = session.seat;
+      this.rules = session.rules;
+    }
 
-    // Only the end of a replay is the state the table is in now; reacting to the
-    // rest would broadcast one stale recommendation per historical decision.
-    const liveFrom = replayed ? events.length - 1 : 0;
+    // One action can include a draw or discard followed by dora indicators.
+    // Both engines must see the whole action before either answers it.
+    let decide = false;
+    for (const [index, event] of events.entries()) {
+      this.round.update(event, this.playerId);
+      this.stream.accumulate(event);
+      if (event.type === 'start_game') {
+        await this.startGame(event, signal);
+        if (signal.aborted) return;
+      } else this.feed(event);
 
-    for (const [index, ev] of events.entries()) {
-      // One update keeps the hand, the claim window, the last drawn and
-      // claimed tiles, and the round flags in step.
-      this.round.update(ev, this.playerId);
-      // The window accumulates even while online inference is off, so it can be
-      // enabled mid-kyoku and upload the round so far.
-      this.stream.accumulate(ev);
-
-      if (ev.type === 'start_game') {
-        await this.startGame(ev);
-      } else {
-        this.feed(ev);
-      }
-
-      if (index >= liveFrom && this.isDecisionPoint(ev)) {
-        await this.react();
+      if (index >= historyLength && event.type !== 'dora') {
+        decide = this.isDecisionPoint(event);
       }
     }
+    if (decide) await this.react(signal);
   }
 
   public stop() {
-    this.cloud.cancel();
+    this.cancelPending();
     this.stream.reset();
     this.round.reset();
     this.runner.reset();
     // Nothing is known about a table we are no longer watching, so the next
-    // decision cannot be attributed to the seat or player count of the last one.
+    // decision cannot be attributed to the seat, the player count or the rules
+    // of the last one.
     this.playerId = -1;
-    this.is3p = false;
+    this.rules = STANDARD_RULES;
     engineStatus.reset();
   }
 
@@ -126,22 +128,23 @@ export class EngineService {
   }
 
   public gameDisconnected(gameEnded: boolean) {
-    this.cloud.cancel();
+    this.cancelPending();
     engineStatus.set({ connection: 'idle' });
     engineStatus.notice(gameEnded ? 'left_game' : 'game_disconnected');
   }
 
   // ===== Engine =====
 
-  private async startGame(start: StartGameEvent) {
-    const is3p = start.num_players === MAHJONG.SEATS_3P;
-    this.is3p = is3p;
-    // A new game invalidates any answer still in flight for the previous one.
-    this.cloud.cancel();
-
+  private async startGame(start: StartGameEvent, signal: AbortSignal) {
+    const { is3p, canRobClosedKan } = this.rules;
     engineStatus.set({ model: 'loading' });
-    const outcome = await this.runner.load(this.playerId, is3p);
+    const outcome = await this.runner.load(this.playerId, is3p, canRobClosedKan);
 
+    if (signal.aborted) {
+      this.runner.reset();
+      engineStatus.set({ model: 'idle', modelName: null });
+      return;
+    }
     switch (outcome.status) {
       case 'missing':
         logger.error('Local model not found at path:', outcome.modelPath);
@@ -174,25 +177,13 @@ export class EngineService {
     }
   }
 
-  private isDecisionPoint(ev: MJAIEvent): boolean {
-    // A won round is over for us: in xuezhan it carries on without us, and there
-    // is nothing left to recommend with a hand that no longer gets drawn to.
+  private isDecisionPoint(event: MJAIEvent): boolean {
+    // A blood battle continues after our own win, without further turns for us.
     if (this.round.won) return false;
-    if (ev.type === 'tsumo' && ev.actor === this.playerId) return true;
-    if (ev.type === 'dahai' && ev.actor !== this.playerId) return true;
-    // A chi/pon leaves us on turn with no draw, so the discard has to be
-    // recommended right away; no later event triggers it. Another seat's call is
-    // not our turn — nothing of ours is legal while they hold the table.
-    if ((ev.type === 'chi' || ev.type === 'pon') && ev.actor === this.playerId) return true;
-    // Another seat's kakan opens the chankan window, and its nukidora the
-    // 胡抜北 one. Our own is the opposite case: the replacement draw always
-    // follows, so the table is not waiting on us -- and the engine parks the
-    // declarer in `WaitAct` after applying the kan, so it still reports a legal
-    // set. Asking there published a row for a hand that had given up its turn,
-    // until the rinshan draw asked again for real.
-    if (ev.type === 'kakan' && ev.actor !== this.playerId) return true;
-    if (ev.type === 'kita' && ev.actor !== this.playerId) return true;
-    return false;
+    if (event.type === 'ankan') return false;
+    // We must discard after chi/pon. A kan or north extraction waits for the draw.
+    if (event.type === 'chi' || event.type === 'pon') return event.actor === this.playerId;
+    return this.round.winTarget() !== null;
   }
 
   private onlineConfig(): OnlineConfig {
@@ -202,7 +193,7 @@ export class EngineService {
       // The endpoint is ours to decide, not the file's: the key must never be
       // sent to a host someone edited into `settings.json`.
       baseUrl: DEFAULT_BASE_URL,
-      apiKey: readApiKey(),
+      apiKey: settings.ot.online ? readApiKey() : '',
       model4p: settings.ot.model_4p,
       model3p: settings.ot.model_3p,
       reactTimeoutMs: settings.ot.react_timeout_ms,
@@ -215,15 +206,14 @@ export class EngineService {
    * otherwise the built-in model is what the HUD will show.
    */
   private inferenceSource(): InferenceSource {
-    const config = this.onlineConfig();
-    return config.enabled && config.apiKey ? 'mjot' : 'local';
+    return this.onlineConfig().apiKey ? 'mjot' : 'local';
   }
 
-  private async react() {
-    const payload = await this.buildPayload();
+  private async react(signal: AbortSignal) {
+    const payload = await this.buildPayload(signal);
     // No decision at all means there is nothing to say, and a cancelled request
     // must not publish a stale row; the previous frame stays as it was.
-    if (!payload) return;
+    if (signal.aborted || !payload?.recommendations.length) return;
 
     // What the HUD is about to show, so a capture says what was recommended
     // and not only what the table did.
@@ -231,9 +221,7 @@ export class EngineService {
     broadcastToWindows('engine:recommendations', payload);
   }
 
-  private async buildPayload(): Promise<RecommendationData | null> {
-    if (!this.runner.loaded) return null;
-
+  private async buildPayload(signal: AbortSignal): Promise<RecommendationData | null> {
     let decision: EngineDecision | null;
     try {
       decision = this.runner.decide();
@@ -248,7 +236,7 @@ export class EngineService {
     // published row, so a capture shows what it thought at every decision.
     logger.debug(
       `Decision:${decision.forced ? ' (forced)' : ''} ${decision.candidates
-        .map(([action, confidence]) => `${describeAction(action)}@${confidence.toFixed(2)}`)
+        .map(describeCandidate)
         .join(' ')}${decision.riichi_lookahead?.length ? ' +lookahead' : ''}`,
     );
 
@@ -258,62 +246,31 @@ export class EngineService {
     // row nobody can act on.
     if (decision.forced) return null;
 
-    const localPayload = this.toPayload(decision, 'local', false, false, null);
-
-    const config = this.onlineConfig();
-    if (!config.enabled || !config.apiKey) return localPayload;
-
-    const events = this.stream.buildApiEvents(this.playerId, this.is3p);
-    if (!events) {
-      // Mid-round start, or a stream that never reset: uploading a partial
-      // window looks like a desync to the service.
-      logger.debug('Online inference skipped: the kyoku window is incomplete');
-      return localPayload;
-    }
-
     const outcome = await this.cloud.decide({
-      events,
+      signal,
+      buildEvents: () => this.stream.buildApiEvents(this.playerId, this.rules.is3p),
       seat: this.playerId,
-      is3p: this.is3p,
+      is3p: this.rules.is3p,
       // A coarse `pon`/`chi_low`/`kan` only names the call; the tiles behind it
       // come from our hand, so the HUD can draw the combination it means.
       resolveCall: (label) => this.round.resolveCall(label),
       // A bare `hora` needs the seat it would win from to read as a ron.
-      winTarget: this.round.winTarget() ?? undefined,
+      winTarget: this.round.winTarget(),
     });
 
-    switch (outcome.kind) {
-      case 'cancelled':
-        // Stopped, disconnected or restarted: the answer is stale.
-        return null;
-      case 'cloud':
-        return this.toPayload(outcome.decision, 'mjot', false, false, outcome.model);
-      case 'local':
-        return {
-          ...localPayload,
-          fallback_used: outcome.fallbackUsed,
-          circuit_open: outcome.circuitOpen,
-        };
-    }
-  }
+    if (outcome.kind === 'cancelled') return null;
 
-  private toPayload(
-    decision: EngineDecision,
-    engine_type: 'mjot' | 'local',
-    fallback_used: boolean,
-    circuit_open: boolean,
-    model: string | null,
-  ): RecommendationData {
+    const online = outcome.kind === 'cloud';
     return {
-      recommendations: mapDecisionToRecommendations(decision, {
+      recommendations: mapDecisionToRecommendations(online ? outcome.decision : decision, {
         playerId: this.playerId,
         lastDrawnTile: this.round.lastDrawn,
         lastDiscardTile: this.round.lastDiscard,
       }),
-      engine_type,
-      fallback_used,
-      circuit_open,
-      ...(model ? { model } : {}),
+      engine_type: online ? 'mjot' : 'local',
+      fallback_used: !online && outcome.fallbackUsed,
+      circuit_open: !online && outcome.circuitOpen,
+      ...(online && outcome.model ? { model: outcome.model } : {}),
     };
   }
 }

@@ -17,8 +17,12 @@ const BASE_CONFIG: OnlineConfig = {
   reactTimeoutMs: 3000,
 };
 
+const NO_CLAIM = { resolveCall: () => [], winTarget: null };
+
 const INPUT = {
-  events: [{ type: 'start_game' }, { type: 'start_kyoku' }],
+  ...NO_CLAIM,
+  signal: new AbortController().signal,
+  buildEvents: () => [{ type: 'start_game' }, { type: 'start_kyoku' }],
   seat: 0,
   is3p: false,
 };
@@ -86,6 +90,16 @@ function service(options: {
 }
 
 describe('the online decision', () => {
+  it('does not upload a partial kyoku or mark it as a failed call', async () => {
+    const { cloud, paths } = service({ responses: [] });
+    expect(await cloud.decide({ ...INPUT, buildEvents: () => null })).toMatchObject({
+      kind: 'local',
+      reason: 'incomplete',
+      fallbackUsed: false,
+    });
+    expect(paths).toEqual([]);
+  });
+
   it('returns the cloud answer when the service has one', async () => {
     const { cloud } = service({ responses: [DAHAI] });
 
@@ -95,15 +109,48 @@ describe('the online decision', () => {
       kind: 'cloud',
       model: 'mjot-4p',
       decision: {
-        action: { type: 'dahai', pai: '5s' },
         candidates: [
           [{ type: 'dahai', pai: '5s' }, 0.7],
           [{ type: 'dahai', pai: '1m' }, 0.2],
           [{ type: 'reach' }, 0.1],
         ],
-        logits: [],
-        forced: false,
       },
+    });
+  });
+
+  it('keeps a runner-up with its own probability when the first row is malformed', async () => {
+    const { cloud } = service({
+      responses: [
+        new Response(
+          JSON.stringify({
+            reaction: DAHAI.reaction,
+            candidates: [null, { action: 'dahai:1m', prob: 0.2 }],
+          }),
+        ),
+      ],
+    });
+
+    expect(await cloud.decide(INPUT)).toMatchObject({
+      kind: 'cloud',
+      decision: {
+        candidates: [
+          [{ type: 'dahai', pai: '5s' }, null],
+          [{ type: 'dahai', pai: '1m' }, 0.2],
+        ],
+      },
+    });
+  });
+
+  it('falls back when a remote win contradicts the current claim window', async () => {
+    const { cloud } = service({
+      responses: [{ reaction: { type: 'hora', target: 0 }, candidates: [], model: null }],
+    });
+
+    expect(await cloud.decide({ ...INPUT, winTarget: 1 })).toEqual({
+      kind: 'local',
+      reason: 'unmappable',
+      fallbackUsed: true,
+      circuitOpen: false,
     });
   });
 
@@ -115,7 +162,7 @@ describe('the online decision', () => {
     expect(paths).toEqual(['/v3/react', '/v3/react']);
     expect(outcome.kind).toBe('cloud');
     if (outcome.kind === 'cloud') {
-      expect(outcome.decision.action).toEqual({ type: 'reach', pai: '9p' });
+      expect(outcome.decision.candidates).toEqual([[{ type: 'reach', pai: '9p' }, 0.8]]);
     }
   });
 
@@ -202,6 +249,20 @@ describe('the online decision', () => {
     expect(cloud.circuitOpen).toBe(false);
   });
 
+  it('does not retry a cancelled reach follow-up', async () => {
+    const { cloud, paths } = service({
+      responses: [REACH, new Response('{}', { status: 429 }), REACH_DISCARD],
+    });
+
+    const controller = new AbortController();
+    const pending = cloud.decide({ ...INPUT, signal: controller.signal });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    controller.abort();
+    expect(await pending).toEqual({ kind: 'cancelled' });
+    expect(paths).toHaveLength(2);
+    expect(cloud.circuitOpen).toBe(false);
+  });
+
   it('falls back to the local answer when the server sees no legal action', async () => {
     const { cloud } = service({
       responses: [{ reaction: null, candidates: [], model: null }],
@@ -279,8 +340,9 @@ describe('the online decision', () => {
   it('cancels an answer that arrived after a stop', async () => {
     const { cloud } = service({ responses: [DAHAI] });
 
-    const pending = cloud.decide(INPUT);
-    cloud.cancel();
+    const controller = new AbortController();
+    const pending = cloud.decide({ ...INPUT, signal: controller.signal });
+    controller.abort();
 
     expect(await pending).toEqual({ kind: 'cancelled' });
   });
@@ -328,29 +390,86 @@ describe('the online decision', () => {
 describe('mapping a cloud reaction', () => {
   const CANDIDATES = [
     { action: 'dahai:5s', prob: 0.6 },
-    { action: 'chi_low', prob: 0.2 },
+    { action: 'dahai:3p', prob: 0.2 },
     { action: 'dahai:5s', prob: 0.1 },
-    { action: 'hora', prob: 0.1 },
+    { action: 'dahai:3p', prob: 0.05 },
+    { action: 'hora', prob: 0.05 },
   ];
 
   it('keeps the reaction first and drops duplicate and unmappable rows', () => {
-    const decision = mapCloudDecision({ type: 'dahai', pai: '5s' }, CANDIDATES);
+    const decision = mapCloudDecision({ type: 'dahai', pai: '5s' }, CANDIDATES, NO_CLAIM);
 
-    expect(decision?.action).toEqual({ type: 'dahai', pai: '5s' });
     // No win is possible here, so the bare `hora` row is dropped.
     expect(decision?.candidates).toEqual([
       [{ type: 'dahai', pai: '5s' }, 0.6],
-      [{ type: 'chi' }, 0.2],
+      [{ type: 'dahai', pai: '3p' }, 0.2],
     ]);
+  });
+
+  it('preserves an unranked action and matches probabilities by the exact tile', () => {
+    const action = { type: 'dahai', pai: '5sr' };
+    expect(mapCloudDecision(action, [], NO_CLAIM)?.candidates).toEqual([[action, null]]);
+    expect(
+      mapCloudDecision(
+        action,
+        [
+          { action: 'dahai:5s', prob: 0.2 },
+          { action: 'dahai:5sr', prob: 0 },
+        ],
+        NO_CLAIM,
+      )?.candidates,
+    ).toEqual([
+      [action, 0],
+      [{ type: 'dahai', pai: '5s' }, 0.2],
+    ]);
+  });
+
+  it('matches a chi by the rank of its claimed tile and keeps other sequences', () => {
+    const chi = { type: 'chi', pai: '4s', consumed: ['5sr', '3s'] };
+    const decision = mapCloudDecision(
+      chi,
+      [
+        { action: 'chi_mid', prob: 0.7 },
+        { action: 'chi_low', prob: 0.3 },
+      ],
+      {
+        winTarget: 1,
+        resolveCall: (label) =>
+          label === 'chi_low' ? [{ type: 'chi', pai: '4s', consumed: ['5sr', '6s'] }] : [],
+      },
+    );
+    expect(decision?.candidates).toEqual([
+      [chi, 0.7],
+      [{ type: 'chi', pai: '4s', consumed: ['5sr', '6s'] }, 0.3],
+    ]);
+  });
+
+  it('maps exact reactions to their corresponding coarse labels', () => {
+    const ankan = { type: 'ankan', consumed: ['2s', '2s', '2s', '2s'] };
+    const kakan = { type: 'kakan', pai: '5sr', consumed: ['5s', '5s', '5s'] };
+    for (const [reaction, action, expected] of [
+      [{ type: 'kita' }, 'nukidora', { type: 'kita' }],
+      [{ type: 'nukidora' }, 'kita', { type: 'kita' }],
+      [{ type: 'ryukyoku' }, 'ryukyoku', { type: 'kyushu' }],
+      [ankan, 'kan', ankan],
+      [kakan, 'kan', kakan],
+    ] as const) {
+      const decision = mapCloudDecision(reaction, [{ action, prob: 0.8 }], NO_CLAIM);
+      expect(decision?.candidates).toEqual([[expected, 0.8]]);
+    }
   });
 
   it('does not repeat a call as a tile-less second row', () => {
     // The live service answers a pon with `reaction: pon 5s` and a top-k that
     // also lists `pon`; that is the same row, not a second one.
-    const decision = mapCloudDecision({ type: 'pon', pai: '5s', consumed: ['5s', '5s'] }, [
-      { action: 'pon', prob: 0.53 },
-      { action: 'none', prob: 0.47 },
-    ]);
+    const decision = mapCloudDecision(
+      { type: 'pon', pai: '5s', consumed: ['5s', '5s'] },
+      [
+        { action: 'pon', prob: 0.53 },
+        { action: 'none', prob: 0.47 },
+      ],
+      NO_CLAIM,
+    );
 
     expect(decision?.candidates).toEqual([
       [{ type: 'pon', pai: '5s', consumed: ['5s', '5s'] }, 0.53],
@@ -365,7 +484,7 @@ describe('mapping a cloud reaction', () => {
         { action: 'reach', prob: 0.21 },
         { action: 'dahai:E', prob: 0.1 },
       ],
-      { reachDiscard: 'E' },
+      { ...NO_CLAIM, reachDiscard: 'E' },
     );
 
     expect(decision?.candidates).toEqual([
@@ -375,11 +494,15 @@ describe('mapping a cloud reaction', () => {
   });
 
   it('keeps discards distinct, because their tile is the point', () => {
-    const decision = mapCloudDecision({ type: 'dahai', pai: '1s' }, [
-      { action: 'dahai:1s', prob: 0.3 },
-      { action: 'dahai:S', prob: 0.2 },
-      { action: 'dahai:4p', prob: 0.1 },
-    ]);
+    const decision = mapCloudDecision(
+      { type: 'dahai', pai: '1s' },
+      [
+        { action: 'dahai:1s', prob: 0.3 },
+        { action: 'dahai:S', prob: 0.2 },
+        { action: 'dahai:4p', prob: 0.1 },
+      ],
+      NO_CLAIM,
+    );
 
     expect(decision?.candidates.map(([action]) => action)).toEqual([
       { type: 'dahai', pai: '1s' },
@@ -389,29 +512,25 @@ describe('mapping a cloud reaction', () => {
   });
 
   it('needs the second call before a reach can carry a discard', () => {
-    expect(mapCloudDecision({ type: 'reach' }, [])).toBeNull();
+    expect(mapCloudDecision({ type: 'reach' }, [], NO_CLAIM)).toBeNull();
 
-    expect(mapCloudDecision({ type: 'reach' }, [], { reachDiscard: '9p' })?.action).toEqual({
-      type: 'reach',
-      pai: '9p',
-    });
+    const decision = mapCloudDecision({ type: 'reach' }, [], { ...NO_CLAIM, reachDiscard: '9p' });
+    expect(decision?.candidates).toEqual([[{ type: 'reach', pai: '9p' }, null]]);
   });
 
   it('maps the north extraction in both spellings the service may use', () => {
     for (const type of ['kita', 'nukidora']) {
-      expect(mapCloudDecision({ type }, [])?.action).toEqual({ type: 'kita' });
+      expect(mapCloudDecision({ type }, [], NO_CLAIM)?.candidates).toEqual([
+        [{ type: 'kita' }, null],
+      ]);
     }
   });
 
-  it('passes a self-draw and a ron through as hora', () => {
-    expect(mapCloudDecision({ type: 'hora', target: 2 }, [])?.action).toEqual({
-      type: 'hora',
-      target: 2,
-    });
-    expect(mapCloudDecision({ type: 'hora' }, [], { winTarget: 3 })?.action).toEqual({
-      type: 'hora',
-      target: 3,
-    });
+  it.each([0, 2])('resolves a win against seat %i with or without a remote target', (target) => {
+    const context = { ...NO_CLAIM, winTarget: target };
+    const hora = { type: 'hora', target };
+    expect(mapCloudDecision(hora, [], context)?.candidates).toEqual([[hora, null]]);
+    expect(mapCloudDecision({ type: 'hora' }, [], context)?.candidates).toEqual([[hora, null]]);
   });
 
   it('labels a bare hora with the seat the decision point names', () => {
@@ -421,7 +540,7 @@ describe('mapping a cloud reaction', () => {
         { action: 'dahai:9p', prob: 0.6 },
         { action: 'hora', prob: 0.4 },
       ],
-      { winTarget: 2 },
+      { ...NO_CLAIM, winTarget: 2 },
     );
 
     expect(decision?.candidates).toEqual([
@@ -431,21 +550,36 @@ describe('mapping a cloud reaction', () => {
   });
 
   it('drops a bare hora when the decision point allows no win', () => {
-    const decision = mapCloudDecision({ type: 'dahai', pai: '9p' }, [
-      { action: 'dahai:9p', prob: 0.6 },
-      { action: 'hora', prob: 0.4 },
-    ]);
+    const decision = mapCloudDecision(
+      { type: 'dahai', pai: '9p' },
+      [
+        { action: 'dahai:9p', prob: 0.6 },
+        { action: 'hora', prob: 0.4 },
+      ],
+      NO_CLAIM,
+    );
 
     expect(decision?.candidates.map(([action]) => action)).toEqual([{ type: 'dahai', pai: '9p' }]);
   });
 
   it('refuses a hora reaction it cannot label', () => {
-    expect(mapCloudDecision({ type: 'hora' }, [{ action: 'hora', prob: 1 }])).toBeNull();
+    expect(mapCloudDecision({ type: 'hora' }, [{ action: 'hora', prob: 1 }], NO_CLAIM)).toBeNull();
+    expect(mapCloudDecision({ type: 'hora', target: 0 }, [], NO_CLAIM)).toBeNull();
+    for (const target of ['0', -1, 0.5, 4]) {
+      expect(
+        mapCloudDecision({ type: 'hora', target }, [], { ...NO_CLAIM, winTarget: 0 }),
+      ).toBeNull();
+    }
   });
 
   it('refuses a reaction it cannot represent', () => {
-    expect(mapCloudDecision({ type: 'weather' }, [])).toBeNull();
-    expect(mapCloudDecision({ type: 'dahai' }, [])).toBeNull();
+    expect(mapCloudDecision({ type: 'weather' }, [], NO_CLAIM)).toBeNull();
+    expect(mapCloudDecision({ type: 'dahai' }, [], NO_CLAIM)).toBeNull();
+    expect(mapCloudDecision({ type: 'dahai', pai: '?' }, [], NO_CLAIM)).toBeNull();
+    expect(
+      mapCloudDecision({ type: 'pon', pai: '1m', consumed: ['1m', null] }, [], NO_CLAIM),
+    ).toBeNull();
+    expect(mapCloudDecision({ type: 'ankan', consumed: ['2s'] }, [], NO_CLAIM)).toBeNull();
   });
 
   it('fills the tiles behind a coarse call label', () => {
@@ -457,6 +591,7 @@ describe('mapping a cloud reaction', () => {
         { action: 'chi_mid', prob: 0.15 },
       ],
       {
+        winTarget: 1,
         resolveCall: (label) => {
           if (label === 'pon') return [{ type: 'pon', pai: '4m', consumed: ['4mr', '4m'] }];
           if (label === 'chi_mid') return [{ type: 'chi', pai: '4m', consumed: ['3m', '5m'] }];
@@ -478,8 +613,10 @@ describe('mapping a cloud reaction', () => {
       [
         { action: 'dahai:9p', prob: 0.6 },
         { action: 'kan', prob: 0.4 },
+        { action: 'kan', prob: 0.1 },
       ],
       {
+        winTarget: 0,
         resolveCall: (label) =>
           label === 'kan'
             ? [
@@ -505,6 +642,7 @@ describe('mapping a cloud reaction', () => {
         { action: 'none', prob: 0.47 },
       ],
       {
+        winTarget: 1,
         resolveCall: (label) =>
           label === 'pon' ? [{ type: 'pon', pai: '5s', consumed: ['5sr', '5s'] }] : [],
       },
@@ -516,36 +654,21 @@ describe('mapping a cloud reaction', () => {
     ]);
   });
 
-  it('drops a call label the hand cannot pay for', () => {
-    const decision = mapCloudDecision(
-      { type: 'none' },
-      [
-        { action: 'none', prob: 0.6 },
-        { action: 'kan', prob: 0.4 },
-      ],
-      { resolveCall: () => [] },
-    );
+  it.each(['pon', 'chi_low', 'chi_mid', 'chi_high', 'kan'])(
+    'drops %s when the hand cannot make the call',
+    (action) => {
+      const decision = mapCloudDecision(
+        { type: 'none' },
+        [
+          { action: 'none', prob: 0.6 },
+          { action, prob: 0.4 },
+        ],
+        NO_CLAIM,
+      );
 
-    // A `kan` label names no tile of its own, so a row without one would be a
-    // card the player cannot act on.
-    expect(decision?.candidates).toEqual([[{ type: 'pass' }, 0.6]]);
-  });
-
-  it('keeps a coarse call that names its own kind when no hand is behind it', () => {
-    const decision = mapCloudDecision(
-      { type: 'none' },
-      [
-        { action: 'none', prob: 0.6 },
-        { action: 'pon', prob: 0.4 },
-      ],
-      {},
-    );
-
-    expect(decision?.candidates).toEqual([
-      [{ type: 'pass' }, 0.6],
-      [{ type: 'pon' }, 0.4],
-    ]);
-  });
+      expect(decision?.candidates).toEqual([[{ type: 'pass' }, 0.6]]);
+    },
+  );
 
   it('does not call the client while the breaker is open', async () => {
     const { cloud, paths } = service({

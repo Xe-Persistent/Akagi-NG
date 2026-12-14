@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import { actions, replay } from '../real-packets.js';
+import type { RealPacket } from '../real-packets.js';
+import { actions, replay, round, withoutSwap } from '../real-packets.js';
 
 /** What each real packet turns into, replayed on its own. */
 const EXPECTED: Record<string, string[]> = {
@@ -8,9 +9,10 @@ const EXPECTED: Record<string, string[]> = {
   ActionDealTile: ['tsumo'],
   ActionDiscardTile: ['dahai'],
   ActionChiPengGang: ['chi'],
-  ActionChangeTile: ['dora'],
+  ActionChangeTile: [],
   ActionHule: ['hora', 'end_kyoku'],
-  ActionHuleXueZhanMid: ['hora'],
+  // A standalone ron has no payer. The full round fixture includes its discard.
+  ActionHuleXueZhanMid: [],
   ActionHuleXueZhanEnd: ['hora', 'end_kyoku'],
   ActionNoTile: ['ryukyoku', 'end_kyoku'],
 };
@@ -18,12 +20,23 @@ const EXPECTED: Record<string, string[]> = {
 /** A tile the bridge could not convert comes out as the unknown code. */
 const UNKNOWN = '?';
 
+/** `OptionalOperation.type` 12: the three-tile swap a blood battle deals into. */
+const SWAP = 12;
+
+/** Whether the deal lets its owner exchange three tiles, i.e. is not final. */
+function offersSwap(packet: RealPacket): boolean {
+  const operation = packet.fields.operation as { operation_list?: { type?: number }[] } | undefined;
+  return (operation?.operation_list ?? []).some((entry) => entry.type === SWAP);
+}
+
 /**
  * The dealer is dealt 14 tiles -- the hand plus the tile they already drew, which
- * comes out as a `tsumo`; everyone else gets 13 and no draw.
+ * comes out as a `tsumo`; everyone else gets 13 and no draw. A deal that offers a
+ * swap opens nothing until the swap arrives, whichever seat it was dealt to.
  */
-function expectedFor(packet: { name: string; fields: Record<string, unknown> }): string[] {
+function expectedFor(packet: RealPacket): string[] {
   if (packet.name !== 'ActionNewRound') return EXPECTED[packet.name] ?? [];
+  if (offersSwap(packet)) return [];
 
   return (packet.fields.tiles as string[]).length === 14
     ? ['start_kyoku', 'tsumo']
@@ -44,7 +57,9 @@ describe('a real action packet', () => {
 
   it('carries the draw the dealer already made as its fourteenth tile', () => {
     // `ActionNewRound` deals 14 tiles to the dealer and 13 to everyone else; the
-    // last tile is the one they drew, not one to sort into the hand.
+    // last tile is the one they drew, not one to sort into the hand. Both real
+    // deals here offer a swap, so the swap is stripped to reach that shape: a
+    // deal that offers one opens nothing until it arrives.
     const deals = actions.filter((packet) => packet.name === 'ActionNewRound');
     const dealer = deals.find((packet) => (packet.fields.tiles as string[]).length === 14);
     const others = deals.find((packet) => (packet.fields.tiles as string[]).length === 13);
@@ -52,8 +67,28 @@ describe('a real action packet', () => {
     expect(dealer).toBeDefined();
     expect(others).toBeDefined();
 
-    expect(replay([dealer!]).events.map((event) => event.type)).toEqual(['start_kyoku', 'tsumo']);
-    expect(replay([others!]).events.map((event) => event.type)).toEqual(['start_kyoku']);
+    expect(replay([withoutSwap(dealer!)]).events.map((event) => event.type)).toEqual([
+      'start_kyoku',
+      'tsumo',
+    ]);
+    expect(replay([withoutSwap(others!)]).events.map((event) => event.type)).toEqual([
+      'start_kyoku',
+    ]);
+  });
+
+  it('holds a deal that offers the three-tile swap until the swap arrives', () => {
+    const deal = round[0]!;
+    const swap = round[1]!;
+
+    expect(deal.name).toBe('ActionNewRound');
+    expect(offersSwap(deal)).toBe(true);
+    expect(replay([deal]).events).toEqual([]);
+
+    expect(swap.name).toBe('ActionChangeTile');
+    // The swap's dora is the round's first indicator, so it rides on
+    // `start_kyoku`; a separate `dora` event would report the same tile twice.
+    const [startKyoku] = replay([deal, swap]).events;
+    expect(startKyoku).toMatchObject({ type: 'start_kyoku', dora_marker: '8s' });
   });
 
   it('keeps a mid-game win from ending the round', () => {
@@ -66,19 +101,18 @@ describe('a real action packet', () => {
 
   it('carries the payments a win settled', () => {
     for (const packet of actions.filter((each) => each.name.includes('Hule'))) {
-      const [hora] = replay([packet]).events.filter((event) => event.type === 'hora');
-      const deltas = (packet.fields.delta_scores ??
-        (packet.fields as { scores?: unknown }).scores) as number[][] | undefined;
-
-      expect(hora).toBeDefined();
-      if (deltas && hora) expect(Array.isArray(hora.deltas)).toBe(true);
+      const discard = { name: 'ActionDiscardTile', fields: { seat: 1, tile: '6m' } };
+      const [hora] = replay([discard, packet]).events.filter((event) => event.type === 'hora');
+      expect(hora).toMatchObject({
+        deltas: packet.fields.delta_scores,
+        scores: packet.fields.scores,
+      });
     }
   });
 
   it('carries the table after a plain four-player win', () => {
-    // `logs/akagi_20261019_130714.log`: a rinshan tsumo, kept here because it is
-    // the only plain win in the fixtures and it settles which score array the
-    // event must carry.
+    // a rinshan tsumo, kept here because it is the only plain win in the fixtures
+    // and it settles which score array the event must carry.
     const packet = actions.find((each) => each.name === 'ActionHule')!;
     const [hora] = replay([packet]).events;
 

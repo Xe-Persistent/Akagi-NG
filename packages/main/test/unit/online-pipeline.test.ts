@@ -9,8 +9,13 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { STANDARD_RULES } from '../../src/protocol/room-rules.js';
 import { EngineService } from '../../src/services/engine/engine-service.js';
-import type { RecommendationData } from '../../src/services/engine/recommendation-mapper.js';
+import { ModelRunner } from '../../src/services/engine/model-runner.js';
+import type {
+  EngineDecision,
+  RecommendationData,
+} from '../../src/services/engine/recommendation-mapper.js';
 import { engineStatus } from '../../src/services/engine-status.js';
 import { clearApiKey, writeApiKey } from '../../src/services/online/secret-store.js';
 import { getSettingsManager } from '../../src/services/settings-manager.js';
@@ -32,7 +37,7 @@ function startKyoku(hand: string[] = DEFAULT_HAND): MJAIEvent {
     oya: 0,
     scores: [25000, 25000, 25000, 25000],
     tehais: [hand, hand, hand, hand],
-  } as unknown as MJAIEvent;
+  };
 }
 
 /** Our own draw: the point at which the app asks for a recommendation. */
@@ -40,33 +45,31 @@ const OUR_DRAW: MJAIEvent = { type: 'tsumo', actor: SEAT, pai: '5s' };
 
 interface StubOptions {
   forced?: boolean;
-  decision?: Record<string, unknown>;
+  decision?: EngineDecision;
 }
 
 function stubbedEngine(options: StubOptions = {}): EngineService {
-  const engine = new EngineService();
-  const internal = engine as unknown as {
-    runner: unknown;
-    playerId: number;
-  };
-  internal.runner = {
-    loaded: true,
-    feed: () => {},
-    decide: () =>
-      options.decision ?? {
-        action: { type: 'dahai', pai: '1m' },
-        candidates: [
-          [{ type: 'dahai', pai: '1m' }, 0.9],
-          [{ type: 'dahai', pai: '9p' }, 0.1],
-        ],
-        logits: [],
-        forced: options.forced ?? false,
-      },
-    reset: () => {},
-    load: async () => ({ status: 'loaded', modelName: 'stub' }),
-  };
-  internal.playerId = SEAT;
-  return engine;
+  vi.spyOn(ModelRunner.prototype, 'load').mockResolvedValue({
+    status: 'loaded',
+    modelName: 'stub',
+  });
+  vi.spyOn(ModelRunner.prototype, 'decide').mockReturnValue(
+    options.decision ?? {
+      action: { type: 'dahai', pai: '1m' },
+      candidates: [
+        [{ type: 'dahai', pai: '1m' }, 0.9],
+        [{ type: 'dahai', pai: '9p' }, 0.1],
+      ],
+      logits: [],
+      forced: options.forced ?? false,
+    },
+  );
+  return new EngineService();
+}
+
+function setOnline(online: boolean) {
+  const settings = getSettingsManager();
+  settings.updateSettings({ ot: { ...settings.getSettings().ot, online } });
 }
 
 /** A recorded request body, parsed back from the JSON text the client sent. */
@@ -109,29 +112,29 @@ describe('the online decision inside the engine', () => {
 
   beforeEach(() => {
     resetSentMessages();
-    getSettingsManager().updateSettings({ ot: { online: false } } as never);
+    setOnline(false);
   });
 
   afterEach(() => {
+    vi.restoreAllMocks();
     vi.unstubAllGlobals();
     clearApiKey();
   });
 
   async function play(engine: EngineService) {
-    await engine.ingest(
-      [
+    await engine.ingest({
+      events: [
         { type: 'start_game', names: ['p0', 'p1', 'p2', 'p3'], num_players: 4 },
         startKyoku(),
         OUR_DRAW,
       ],
-      false,
-      SEAT,
-    );
+      session: { seat: SEAT, rules: STANDARD_RULES },
+    });
   }
 
   it('publishes the cloud answer and says online produced it', async () => {
     writeApiKey('ot_live_test');
-    getSettingsManager().updateSettings({ ot: { online: true } } as never);
+    setOnline(true);
 
     const calls = stubService({
       reaction: { type: 'dahai', pai: '9p' },
@@ -162,7 +165,7 @@ describe('the online decision inside the engine', () => {
 
   it('flags a single failed call as a fallback, not as a breaker', async () => {
     writeApiKey('ot_live_test');
-    getSettingsManager().updateSettings({ ot: { online: true } } as never);
+    setOnline(true);
 
     vi.stubGlobal('fetch', async () => {
       throw new TypeError('network down');
@@ -181,7 +184,7 @@ describe('the online decision inside the engine', () => {
 
   it('opens the breaker on the second consecutive failure', async () => {
     writeApiKey('ot_live_test');
-    getSettingsManager().updateSettings({ ot: { online: true } } as never);
+    setOnline(true);
 
     vi.stubGlobal('fetch', async () => {
       throw new TypeError('network down');
@@ -190,7 +193,7 @@ describe('the online decision inside the engine', () => {
     const engine = stubbedEngine();
     await play(engine);
     // Another turn, and the service is still unreachable.
-    await engine.ingest([OUR_DRAW]);
+    await engine.ingest({ events: [OUR_DRAW] });
 
     const payload = published();
     expect(payload?.engine_type).toBe('local');
@@ -201,7 +204,7 @@ describe('the online decision inside the engine', () => {
 
   it('does not call the service at all when the decision is forced', async () => {
     writeApiKey('ot_live_test');
-    getSettingsManager().updateSettings({ ot: { online: true } } as never);
+    setOnline(true);
 
     const calls = stubService({ reaction: { type: 'dahai', pai: '9p' }, candidates: [] });
 
@@ -213,7 +216,7 @@ describe('the online decision inside the engine', () => {
   });
 
   it('stays local without a key, even with the online mode on', async () => {
-    getSettingsManager().updateSettings({ ot: { online: true } } as never);
+    setOnline(true);
     const calls = stubService({ reaction: { type: 'dahai', pai: '9p' }, candidates: [] });
 
     await play(stubbedEngine());
@@ -235,7 +238,7 @@ describe('the online decision inside the engine', () => {
 
   it('draws the tiles behind a coarse online call row', async () => {
     writeApiKey('ot_live_test');
-    getSettingsManager().updateSettings({ ot: { online: true } } as never);
+    setOnline(true);
 
     stubService({
       reaction: { type: 'dahai', pai: '9p' },
@@ -248,8 +251,8 @@ describe('the online decision inside the engine', () => {
 
     const engine = stubbedEngine();
     try {
-      await engine.ingest(
-        [
+      await engine.ingest({
+        events: [
           { type: 'start_game', names: ['p0', 'p1', 'p2', 'p3'], num_players: 4 },
           startKyoku([
             '1m',
@@ -266,11 +269,11 @@ describe('the online decision inside the engine', () => {
             '3p',
             '4p',
           ]),
-          { type: 'dahai', actor: 0, pai: '1m', tsumogiri: false } as unknown as MJAIEvent,
+          { type: 'dahai', actor: 0, pai: '1m', tsumogiri: false },
+          { type: 'dora', dora_marker: 'E' },
         ],
-        false,
-        SEAT,
-      );
+        session: { seat: SEAT, rules: STANDARD_RULES },
+      });
     } finally {
       engine.stop();
     }
@@ -281,9 +284,9 @@ describe('the online decision inside the engine', () => {
 
   it('labels a coarse online hora row as a ron on the discard', async () => {
     writeApiKey('ot_live_test');
-    getSettingsManager().updateSettings({ ot: { online: true } } as never);
+    setOnline(true);
 
-    stubService({
+    const calls = stubService({
       reaction: { type: 'none' },
       candidates: [
         { action: 'none', prob: 0.7 },
@@ -294,26 +297,103 @@ describe('the online decision inside the engine', () => {
 
     const engine = stubbedEngine();
     try {
-      await engine.ingest(
-        [
+      await engine.ingest({
+        events: [
           { type: 'start_game', names: ['p0', 'p1', 'p2', 'p3'], num_players: 4 },
           startKyoku(),
-          { type: 'dahai', actor: 0, pai: '3p', tsumogiri: false } as unknown as MJAIEvent,
+          { type: 'dahai', actor: 0, pai: '3p', tsumogiri: false },
+          { type: 'dora', dora_marker: 'E' },
         ],
-        false,
-        SEAT,
-      );
+        session: { seat: SEAT, rules: STANDARD_RULES },
+      });
     } finally {
       engine.stop();
     }
 
+    expect(calls[0]).toMatchObject({
+      body: {
+        events: [
+          { type: 'start_game' },
+          { type: 'start_kyoku' },
+          { type: 'dora', dora_marker: 'E' },
+          { type: 'dahai', actor: 0, pai: '3p' },
+        ],
+      },
+    });
     const ron = published()?.recommendations.find((row) => row.action === 'ron');
     expect(ron).toMatchObject({ tile: '3p', confidence: 0.3 });
   });
 
+  it('does not replace the declaration tile with a runner-up when its probability is missing', async () => {
+    writeApiKey('ot_live_test');
+    setOnline(true);
+    stubSequence([
+      { reaction: { type: 'reach' }, candidates: [{ action: 'reach', prob: 0.9 }] },
+      {
+        reaction: { type: 'dahai', pai: '4p' },
+        candidates: [
+          { action: 'dahai:4p', prob: null },
+          { action: 'dahai:9p', prob: 0.2 },
+        ],
+      },
+    ]);
+    await play(stubbedEngine());
+    const row = published()?.recommendations[0];
+    expect(row).toMatchObject({ action: 'reach', tile: '4p' });
+    expect(row?.sim_candidates).toBeUndefined();
+  });
+
+  it('clears loading and drops the opening frame if disconnected during model initialization', async () => {
+    const engine = stubbedEngine();
+    const started = Promise.withResolvers<void>();
+    const loaded = Promise.withResolvers<void>();
+    vi.mocked(ModelRunner.prototype.load).mockImplementationOnce(async () => {
+      started.resolve();
+      await loaded.promise;
+      return { status: 'loaded', modelName: 'late' };
+    });
+    const first = play(engine);
+    await started.promise;
+    expect(engineStatus.get().model).toBe('loading');
+    engine.gameDisconnected(false);
+    loaded.resolve();
+    await first;
+    expect(engineStatus.get()).toMatchObject({ model: 'idle', modelName: null });
+    expect(ModelRunner.prototype.decide).not.toHaveBeenCalled();
+    expect(published()).toBeUndefined();
+  });
+
+  it('cancels both in-flight and queued decisions on disconnect', async () => {
+    writeApiKey('ot_live_test');
+    setOnline(true);
+    const started = Promise.withResolvers<void>();
+    const response = Promise.withResolvers<Response>();
+    const fetch = vi.fn(() => {
+      started.resolve();
+      return response.promise;
+    });
+    vi.stubGlobal('fetch', fetch);
+    const engine = stubbedEngine();
+    const first = play(engine);
+    await started.promise;
+    const queued = engine.ingest({ events: [OUR_DRAW] });
+    engine.gameDisconnected(false);
+    response.resolve(Response.json({ reaction: { type: 'dahai', pai: '9s' }, candidates: [] }));
+    await Promise.all([first, queued]);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(published()).toBeUndefined();
+
+    fetch.mockResolvedValueOnce(
+      Response.json({ reaction: { type: 'dahai', pai: '4p' }, candidates: [] }),
+    );
+    await play(engine);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(published()?.recommendations[0]).toMatchObject({ action: '4p', confidence: null });
+  });
+
   it('shows the online model own declaration tiles under an online reach', async () => {
     writeApiKey('ot_live_test');
-    getSettingsManager().updateSettings({ ot: { online: true } } as never);
+    setOnline(true);
 
     stubSequence([
       {
@@ -376,8 +456,7 @@ describe('the online decision inside the engine', () => {
         engine.clientConnected();
         expect(engineStatus.get().inference).toBe('local');
 
-        const settings = getSettingsManager();
-        settings.updateSettings({ ot: { ...settings.getSettings().ot, online: true } });
+        setOnline(true);
         engine.refreshInferenceSource();
         // The switch alone is not enough.
         expect(engineStatus.get().inference).toBe('local');

@@ -45,6 +45,28 @@ describe('the per-kyoku window', () => {
     expect(noKyoku.buildApiEvents(0, false)).toBeNull();
   });
 
+  it('keeps trailing indicators in the request while leaving the original history intact', () => {
+    const stream = collect([
+      startGame(),
+      startKyoku(),
+      { type: 'ankan', actor: 1, consumed: ['E', 'E', 'E', 'E'] },
+      { type: 'dora', dora_marker: '9s' },
+      { type: 'dora', dora_marker: '1s' },
+    ]);
+    expect(stream.buildApiEvents(0, false)?.slice(-3)).toMatchObject([
+      { type: 'dora', dora_marker: '9s' },
+      { type: 'dora', dora_marker: '1s' },
+      { type: 'ankan' },
+    ]);
+    stream.accumulate({ type: 'tsumo', actor: 1, pai: '?' });
+    expect(
+      stream
+        .buildApiEvents(0, false)
+        ?.slice(-4)
+        .map((event) => event.type),
+    ).toEqual(['ankan', 'dora', 'dora', 'tsumo']);
+  });
+
   it('opens a new round with the game header and drops the previous round', () => {
     const stream = collect([
       startGame(),
@@ -147,7 +169,6 @@ describe('the per-kyoku window', () => {
     const stream = collect([startGame(), startKyoku()]);
     stream.reset();
 
-    expect(stream.empty).toBe(true);
     expect(stream.buildApiEvents(0, false)).toBeNull();
   });
 });

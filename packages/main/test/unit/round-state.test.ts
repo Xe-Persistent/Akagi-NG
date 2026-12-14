@@ -14,11 +14,15 @@ import type { MJAIEvent } from '../../src/shared/schema/mjai.js';
 const SEAT = 1;
 const OTHER = 0;
 
-function startGame(): MJAIEvent {
-  return { type: 'start_game', names: ['a', 'b', 'c', 'd'], num_players: 4 };
+function startGame(players: 3 | 4): MJAIEvent {
+  return {
+    type: 'start_game',
+    names: ['a', 'b', 'c', 'd'].slice(0, players),
+    num_players: players,
+  };
 }
 
-function startKyoku(hand: string[]): MJAIEvent {
+function startKyoku(hand: string[], players: 3 | 4 = 4): MJAIEvent {
   const tehais = Array.from({ length: 4 }, () => Array.from({ length: 13 }, () => '?'));
   tehais[SEAT] = hand;
   return {
@@ -29,7 +33,7 @@ function startKyoku(hand: string[]): MJAIEvent {
     honba: 0,
     kyotaku: 0,
     oya: 0,
-    scores: [25000, 25000, 25000, 25000],
+    scores: players === 3 ? [35000, 35000, 35000, 0] : [25000, 25000, 25000, 25000],
     tehais,
   };
 }
@@ -43,10 +47,10 @@ function update(state: RoundState, event: MJAIEvent): void {
   state.update(event, SEAT);
 }
 
-function withHand(hand: string[]): RoundState {
+function withHand(hand: string[], players: 3 | 4 = 4): RoundState {
   const state = new RoundState();
-  update(state, startGame());
-  update(state, startKyoku(hand));
+  update(state, startGame(players));
+  update(state, startKyoku(hand, players));
   return state;
 }
 
@@ -112,7 +116,7 @@ describe('our hand behind a coarse call label', () => {
     ]);
   });
 
-  it('does not claim a discard once anything else happened', () => {
+  it('closes a discard window on the next draw', () => {
     const state = withHand([
       '1m',
       '1m',
@@ -248,7 +252,31 @@ describe('our hand behind a coarse call label', () => {
     ]);
   });
 
-  it('folds the draw into the hand before reading it', () => {
+  it.each(['ankan', 'kakan'] as const)('keeps an unrelated draw across %s', (type) => {
+    const hand = ['1m', '1m', '1m', '3p', '4p', '5p', '6p', '7p', '8p', '9p', 'E', 'S'];
+    const state = withHand([...hand, type === 'ankan' ? '1m' : 'W']);
+    if (type === 'kakan') {
+      update(state, discard(OTHER, '1m'));
+      update(state, { type: 'pon', actor: SEAT, target: OTHER, pai: '1m', consumed: ['1m', '1m'] });
+      update(state, discard(SEAT, 'W'));
+    }
+    update(state, { type: 'tsumo', actor: SEAT, pai: '3p' });
+    expect(state.resolveCall('kan')).toMatchObject([{ type }]);
+    update(
+      state,
+      type === 'ankan'
+        ? { type, actor: SEAT, consumed: ['1m', '1m', '1m', '1m'] }
+        : { type, actor: SEAT, pai: '1m', consumed: ['1m', '1m', '1m'] },
+    );
+    expect(state.winTarget()).toBeNull();
+    update(state, { type: 'tsumo', actor: SEAT, pai: '9s' });
+    update(state, discard(SEAT, '9s', true));
+    update(state, discard(OTHER, '3p'));
+
+    expect(state.resolveCall('pon')).toEqual([{ type: 'pon', pai: '3p', consumed: ['3p', '3p'] }]);
+  });
+
+  it('keeps the draw when discarding a different tile', () => {
     const state = withHand([
       '3p',
       '3p',
@@ -266,8 +294,6 @@ describe('our hand behind a coarse call label', () => {
     ]);
     update(state, { type: 'tsumo', actor: SEAT, pai: '3p' });
     update(state, discard(SEAT, '1m'));
-    // The next draw would overwrite the pending tile if it had not been folded
-    // into the hand by the discard.
     update(state, { type: 'tsumo', actor: SEAT, pai: '9s' });
 
     expect(state.resolveCall('kan')).toEqual([
@@ -304,7 +330,7 @@ describe('our hand behind a coarse call label', () => {
       state,
       startKyoku(['1m', '2m', '3m', '4m', '5m', '6m', '7m', '8m', '9m', '1p', '2p', '3p', '4p']),
     );
-    update(state, discard(OTHER, '9s'));
+    update(state, { type: 'tsumo', actor: SEAT, pai: 'E' });
 
     expect(state.resolveCall('kan')).toEqual([]);
   });
@@ -331,6 +357,69 @@ describe('the decision context', () => {
     expect(state.winTarget()).toBe(OTHER);
   });
 
+  it('keeps the discard open for both a ron and a call across dora reveals', () => {
+    const state = withHand(['3p', ...HAND.slice(1)]);
+    update(state, discard(OTHER, '3p'));
+    update(state, { type: 'dora', dora_marker: '5s' });
+    update(state, { type: 'dora', dora_marker: '4p' });
+
+    expect(state.lastDiscard).toBe('3p');
+    expect(state.winTarget()).toBe(OTHER);
+    expect(state.resolveCall('pon')).toEqual([{ type: 'pon', pai: '3p', consumed: ['3p', '3p'] }]);
+    update(state, { type: 'tsumo', actor: 2, pai: '?' });
+    expect(state.winTarget()).toBeNull();
+    expect(state.lastDiscard).toBeNull();
+    expect(state.resolveCall('pon')).toEqual([]);
+  });
+
+  it('keeps a draw open for tsumo and ankan across a dora reveal', () => {
+    const state = withHand(['3p', '3p', ...HAND.slice(2)]);
+    update(state, { type: 'tsumo', actor: SEAT, pai: '3p' });
+    update(state, { type: 'dora', dora_marker: '5s' });
+
+    expect(state.lastDrawn).toBe('3p');
+    expect(state.winTarget()).toBe(SEAT);
+    expect(state.resolveCall('kan')).toEqual([
+      { type: 'ankan', consumed: ['3p', '3p', '3p', '3p'] },
+    ]);
+    update(state, discard(SEAT, '3p', true));
+    expect(state.lastDrawn).toBeNull();
+    expect(state.winTarget()).toBeNull();
+  });
+
+  it('offers a ron on an extracted north without turning it into a discard', () => {
+    const state = withHand(
+      ['N', 'N', 'N', '2p', '3p', '4p', '5p', '6p', '7p', '8p', '9p', 'E', 'S'],
+      3,
+    );
+    update(state, discard(2, '2s'));
+    update(state, { type: 'tsumo', actor: OTHER, pai: '?' });
+    update(state, { type: 'kita', actor: OTHER, pai: 'N' });
+    update(state, { type: 'dora', dora_marker: '5s' });
+
+    expect(state.lastDiscard).toBe('N');
+    expect(state.winTarget()).toBe(OTHER);
+    expect(state.resolveCall('pon')).toEqual([]);
+    expect(state.resolveCall('kan')).toEqual([]);
+    update(state, { type: 'tsumo', actor: OTHER, pai: '?' });
+    expect(state.winTarget()).toBeNull();
+  });
+
+  it('waits for our replacement draw after taking a north from the hand', () => {
+    const state = withHand(
+      ['N', '2p', '3p', '4p', '5p', '6p', '7p', '8p', '9p', 'E', 'S', 'W', 'C'],
+      3,
+    );
+    update(state, { type: 'tsumo', actor: SEAT, pai: '3p' });
+    update(state, { type: 'kita', actor: SEAT, pai: 'N' });
+
+    expect(state.winTarget()).toBeNull();
+    update(state, { type: 'tsumo', actor: SEAT, pai: '9s' });
+    update(state, discard(SEAT, '9s', true));
+    update(state, discard(OTHER, '3p'));
+    expect(state.resolveCall('pon')).toHaveLength(1);
+  });
+
   it('treats a robbed kan as a ron on the added tile', () => {
     const state = withHand(HAND);
 
@@ -338,6 +427,18 @@ describe('the decision context', () => {
 
     expect(state.lastDiscard).toBe('7s');
     expect(state.winTarget()).toBe(OTHER);
+  });
+
+  it('takes the kokushi tile from the concealed kan until the replacement draw', () => {
+    const state = withHand(['1m', '9m', '1p', '9p', '1s', '9s', 'E', 'S', 'W', 'N', 'P', 'P', 'C']);
+    update(state, { type: 'ankan', actor: OTHER, consumed: ['F', 'F', 'F', 'F'] });
+    update(state, { type: 'dora', dora_marker: '5s' });
+
+    expect(state.winTarget()).toBe(OTHER);
+    expect(state.lastDiscard).toBe('F');
+    update(state, { type: 'tsumo', actor: OTHER, pai: '?' });
+    expect(state.winTarget()).toBeNull();
+    expect(state.lastDiscard).toBeNull();
   });
 
   it('has no win target on a call of our own', () => {

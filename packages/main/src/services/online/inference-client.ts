@@ -1,14 +1,12 @@
+import type { CheckoutState, KeyStatus, RemoteModel, ServerHealth } from '@akagi-ng/shared/online';
+
 import { isRecord } from '../../shared/utils.js';
 import type {
   CheckoutCreated,
   CheckoutResult,
-  CheckoutState,
-  KeyStatus,
   ReactCandidate,
   ReactResponse,
   RedeemResult,
-  RemoteModel,
-  ServerHealth,
 } from './types.js';
 
 /** The only server this build talks to; the UI shows it read-only. */

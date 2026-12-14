@@ -34,16 +34,10 @@ export function stopMockStream() {
 
 /** One tick: the status first, so the indicator matches the frame it belongs to. */
 function publishFrame() {
-  const frame = generateMockData(tick++);
-
-  const { connection, model, modelName, notice } = frame.status;
+  const { status, ...recommendations } = generateMockData(tick++);
+  const { connection, model, modelName, notice } = status;
   engineStatus.set({ connection, model, modelName: modelName ?? null });
   if (notice) engineStatus.notice(notice);
 
-  broadcastToWindows('engine:recommendations', {
-    recommendations: frame.recommendations,
-    engine_type: frame.engine_type,
-    fallback_used: frame.fallback_used,
-    circuit_open: frame.circuit_open,
-  });
+  broadcastToWindows('engine:recommendations', recommendations);
 }

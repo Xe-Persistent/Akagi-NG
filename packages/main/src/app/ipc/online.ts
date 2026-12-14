@@ -1,3 +1,5 @@
+import type { IpcResult } from '@akagi-ng/shared/ipc';
+import type { OnlineReplies, RedeemOutcome } from '@akagi-ng/shared/online';
 import { ipcMain } from 'electron';
 
 import { createLogger } from '../../logging/index.js';
@@ -10,7 +12,6 @@ import {
   readStoredApiKey,
   writeApiKey,
 } from '../../services/online/secret-store.js';
-import type { OnlineReplies, OnlineResult, RedeemOutcome } from '../../services/online/types.js';
 import { errorMessage } from '../../shared/errors.js';
 
 const logger = createLogger('IPC');
@@ -22,7 +23,7 @@ function handle<C extends keyof OnlineReplies>(
 ) {
   ipcMain.handle(
     channel,
-    async (_event, ...args: unknown[]): Promise<OnlineResult<OnlineReplies[C]>> => {
+    async (_event, ...args: unknown[]): Promise<IpcResult<OnlineReplies[C]>> => {
       try {
         return { success: true, data: await run(...args) };
       } catch (error) {

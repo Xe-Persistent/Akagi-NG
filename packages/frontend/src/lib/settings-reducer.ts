@@ -1,4 +1,6 @@
-import type { Paths, PathValue, Settings } from '@/types';
+import type { Settings } from '@akagi-ng/shared/settings';
+
+import type { Paths, PathValue } from '@/types';
 
 type SettingPath = Paths<Settings>;
 type SettingChange =

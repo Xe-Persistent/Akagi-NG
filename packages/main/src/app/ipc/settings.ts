@@ -1,9 +1,10 @@
+import type { IpcResult } from '@akagi-ng/shared/ipc';
+import type { Settings, SettingsPatch } from '@akagi-ng/shared/settings';
 import { BrowserWindow, ipcMain, type WebContents } from 'electron';
 
 import { createLogger, setLogLevel } from '../../logging/index.js';
 import type { MitmProxyManager } from '../../services/capture/mitm-proxy.js';
 import type { EngineService } from '../../services/engine/engine-service.js';
-import type { AppSettings, SettingsPatch } from '../../services/settings-manager.js';
 import { getSettingsManager } from '../../services/settings-manager.js';
 import { errorMessage } from '../../shared/errors.js';
 import { safeSend } from '../../shared/utils.js';
@@ -33,7 +34,7 @@ export function registerSettingsHandlers(
     await windowManager.syncGameWindowProxy(enabled);
   }
 
-  async function save(sender: WebContents, write: () => AppSettings) {
+  async function save(sender: WebContents, write: () => Settings) {
     const before = settings.getSettings();
     const after = write();
 
@@ -79,20 +80,23 @@ export function registerSettingsHandlers(
 
   ipcMain.handle('settings:get', () => enqueue(() => settings.getSettings()));
 
-  ipcMain.handle('settings:update', async (event, updates: SettingsPatch) => {
-    try {
-      const data = await enqueue(() =>
-        save(event.sender, () => {
-          settings.updateSettings(updates);
-          return settings.getSettings();
-        }),
-      );
-      return { success: true, data };
-    } catch (error) {
-      logger.error('Failed to update settings:', error);
-      return { success: false, error: errorMessage(error) };
-    }
-  });
+  ipcMain.handle(
+    'settings:update',
+    async (event, updates: SettingsPatch): Promise<IpcResult<Settings>> => {
+      try {
+        const data = await enqueue(() =>
+          save(event.sender, () => {
+            settings.updateSettings(updates);
+            return settings.getSettings();
+          }),
+        );
+        return { success: true, data };
+      } catch (error) {
+        logger.error('Failed to update settings:', error);
+        return { success: false, error: errorMessage(error) };
+      }
+    },
+  );
 
   ipcMain.handle('settings:reset', (event) =>
     enqueue(() => save(event.sender, () => settings.resetSettings())),

@@ -1,3 +1,4 @@
+import type { CheckoutLink, PurchaseStatus } from '@akagi-ng/shared/online';
 import { shell } from 'electron';
 
 import { createLogger } from '../../logging/index.js';
@@ -11,7 +12,6 @@ import {
   replaceKeyAndClearCheckout,
   writeSecret,
 } from './secret-store.js';
-import type { PurchaseStatus } from './types.js';
 
 const logger = createLogger('Online');
 
@@ -94,7 +94,7 @@ export class PurchaseManager {
    * opens a new checkout, so a double submit charges twice and the second
    * checkout replaces the first.
    */
-  public async start(product: string): Promise<{ checkoutUrl: string }> {
+  public async start(product: string): Promise<CheckoutLink> {
     const definition = CREEM_PRODUCTS.find((entry) => entry.id === product);
     if (!definition) throw new Error(`Unknown product: ${product}`);
 

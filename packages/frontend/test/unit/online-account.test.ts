@@ -1,11 +1,12 @@
+import type { IpcResult } from '@akagi-ng/shared/ipc';
+import type { KeyStatus, PurchaseStatus } from '@akagi-ng/shared/online';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { fetchPendingPurchaseApi, redeemApi } from '@/api/online';
 import { watchPurchase } from '@/components/settings/OnlinePurchaseDialog';
 import { accountActions } from '@/hooks/useOnlineAccount';
-import type { OnlineKeyStatus, OnlinePurchaseStatus, OnlineResult } from '@/types';
 
-const PLAN: OnlineKeyStatus = {
+const PLAN: KeyStatus = {
   plan: 'pro',
   expiresAt: '2027-01-01',
   usageToday: 42,
@@ -13,7 +14,7 @@ const PLAN: OnlineKeyStatus = {
   rpm: 60,
   topk: 5,
 };
-const ORDER: OnlinePurchaseStatus = {
+const ORDER: PurchaseStatus = {
   status: 'ready',
   stored: true,
   plan: 'pro',
@@ -21,7 +22,7 @@ const ORDER: OnlinePurchaseStatus = {
   days: 30,
 };
 
-function success<T>(data: T): OnlineResult<T> {
+function success<T>(data: T): IpcResult<T> {
   return { success: true, data };
 }
 
@@ -41,7 +42,7 @@ afterEach(() => {
 describe('the online account', () => {
   it('uses the validation response and ignores an older status even for matching key suffixes', async () => {
     const { invoke, publish, reload, saveKey } = setup();
-    const old = Promise.withResolvers<OnlineResult<OnlineKeyStatus>>();
+    const old = Promise.withResolvers<IpcResult<KeyStatus>>();
     const started = Promise.withResolvers<void>();
     invoke
       .mockResolvedValueOnce(success({ configured: true, last4: '1234' }))

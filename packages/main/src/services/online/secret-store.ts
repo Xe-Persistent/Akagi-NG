@@ -1,12 +1,12 @@
 import { accessSync, constants, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
+import type { KeyInfo } from '@akagi-ng/shared/online';
 import { safeStorage } from 'electron';
 
 import { createLogger } from '../../logging/index.js';
 import { getProjectRoot } from '../../shared/paths.js';
 import { isRecord } from '../../shared/utils.js';
-import type { KeyInfo } from './types.js';
 
 const logger = createLogger('SecretStore');
 

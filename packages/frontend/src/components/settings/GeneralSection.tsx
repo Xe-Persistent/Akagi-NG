@@ -1,3 +1,4 @@
+import type { Settings } from '@akagi-ng/shared/settings';
 import { useTranslation } from 'react-i18next';
 
 import { SettingsItem } from '@/components/ui/settings-item';
@@ -5,7 +6,7 @@ import { SettingsSelect } from '@/components/ui/settings-select';
 import { SUPPORTED_LOCALES } from '@/config/locales';
 import type { UpdateSetting } from '@/contexts/SettingsContext';
 import { useTheme } from '@/hooks/useTheme';
-import type { Settings, Theme } from '@/types';
+import type { Theme } from '@/types';
 
 interface GeneralSectionProps {
   settings: Settings;

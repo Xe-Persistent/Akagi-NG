@@ -1,33 +1,25 @@
-import type { Recommendation, RecommendationData } from '../engine/recommendation-mapper.js';
-import type { ConnectionState, EngineNotice, ModelState } from '../engine-status.js';
+import type {
+  EngineNotice,
+  EngineStatus,
+  Recommendation,
+  RecommendationData,
+} from '@akagi-ng/shared/engine';
 
 /**
  * The status an indicator should show, without the sequence number the store
  * assigns: one entry per state `model-status-indicator` can render.
  */
-interface MockStatus {
-  connection: ConnectionState;
-  model: ModelState;
+interface MockStatus extends Pick<EngineStatus, 'connection' | 'model'> {
   modelName?: string;
   /** A one-shot event to raise together with the state, to exercise the toasts. */
   notice?: EngineNotice['kind'];
 }
 
-/** Which model the rotation pretends answered a frame. */
-interface EngineSource {
-  engine: RecommendationData['engine_type'];
-  fallbackUsed: boolean;
-  circuitOpen: boolean;
-}
-
 type RankedRecommendation = Recommendation & { confidence: number };
 
 /** One tick of the mock stream: what the HUD shows and what the engine reports. */
-export interface MockFrame {
+export interface MockFrame extends RecommendationData {
   recommendations: RankedRecommendation[];
-  engine_type: RecommendationData['engine_type'];
-  fallback_used: boolean;
-  circuit_open: boolean;
   status: MockStatus;
 }
 
@@ -128,11 +120,11 @@ const STATUSES: MockStatus[] = [
  * Which model answered, rotated so the dot visits every colour it can show:
  * online green, breaker open flashing red, fallback yellow, local blue.
  */
-const ENGINES: EngineSource[] = [
-  { engine: 'mjot', fallbackUsed: false, circuitOpen: false },
-  { engine: 'local', fallbackUsed: true, circuitOpen: true },
-  { engine: 'local', fallbackUsed: true, circuitOpen: false },
-  { engine: 'local', fallbackUsed: false, circuitOpen: false },
+const ENGINES: Omit<RecommendationData, 'recommendations'>[] = [
+  { engine_type: 'mjot', fallback_used: false, circuit_open: false },
+  { engine_type: 'local', fallback_used: true, circuit_open: true },
+  { engine_type: 'local', fallback_used: true, circuit_open: false },
+  { engine_type: 'local', fallback_used: false, circuit_open: false },
 ];
 
 /** Every list below is a non-empty literal, so the modulo always lands on one. */
@@ -146,12 +138,9 @@ function cycle<T>(items: readonly T[], counter: number): T {
  * both be checked without a model or a table.
  */
 export function generateMockData(counter: number): MockFrame {
-  const engine = cycle(ENGINES, counter);
   return {
+    ...cycle(ENGINES, counter),
     recommendations: cycle(SCENARIOS, counter),
-    engine_type: engine.engine,
-    fallback_used: engine.fallbackUsed,
-    circuit_open: engine.circuitOpen,
     status: cycle(STATUSES, counter),
   };
 }

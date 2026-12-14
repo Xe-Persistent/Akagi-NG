@@ -1,8 +1,8 @@
+import type { EngineStatus, RecommendationData } from '@akagi-ng/shared/engine';
 import { useEffect, useState } from 'react';
 
 import { fetchEngineStatus } from '@/api/engine';
 import { onEngineStatus, onRecommendations } from '@/api/events';
-import type { EngineStatus, RecommendationData } from '@/types';
 
 interface UseEngineConnectionResult {
   data: RecommendationData | null;

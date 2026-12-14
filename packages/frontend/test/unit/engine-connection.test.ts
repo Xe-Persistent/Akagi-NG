@@ -1,4 +1,4 @@
-import type { EngineStatus, RecommendationData } from '@/types';
+import type { EngineStatus, RecommendationData } from '@akagi-ng/shared/engine';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { subscribeEngineConnection } from '@/hooks/useEngineConnection';

@@ -1,3 +1,5 @@
+import type { Recommendation } from '@akagi-ng/shared/engine';
+
 import { createLogger } from '../../logging/index.js';
 import { MAHJONG } from '../../shared/schema/mahjong.js';
 
@@ -45,51 +47,6 @@ export interface EngineDecision {
   forced: boolean;
   /** Filled whenever riichi is offered, regardless of where it ranks. */
   riichi_lookahead?: RiichiLookaheadCandidate[];
-}
-
-/**
- * A recommendation in the vocabulary the HUD understands: a tile code for
- * discards, otherwise `reach` / `chi` / `pon` / `kan` / `ron` / `tsumo` /
- * `ryukyoku` / `nukidora` / `none`.
- */
-export interface Recommendation {
-  action: string;
-  /**
-   * The tile this row names, when it names one. For `reach` it is the discard
-   * the move will declare with, so it is only set on the row that would be
-   * played: a runner-up reach is a bare label. The HUD shows this tile only when
-   * there is no `sim_candidates` to draw instead.
-   */
-  tile?: string;
-  consumed?: string[];
-  confidence: number | null;
-  /**
-   * Riichi lookahead: the discards the answering model would pick after
-   * declaring, best first. Present whenever that model estimated them — the
-   * local engine does so for any reach in its top few, the online service only
-   * for the reach it actually recommended, since that estimate costs it a
-   * second request. Absent therefore means "not asked", never "no tiles".
-   */
-  sim_candidates?: SimCandidate[];
-}
-
-/** The payload of an `engine:recommendations` broadcast. */
-export interface RecommendationData {
-  recommendations: Recommendation[];
-  /** Which engine produced the rows the HUD is about to show. */
-  engine_type: 'mjot' | 'local';
-  /** A configured online service failed and the local model answered instead. */
-  fallback_used: boolean;
-  /** The circuit breaker is holding online calls back. */
-  circuit_open: boolean;
-  /** Model id the server reported for a cloud decision. */
-  model?: string;
-}
-
-/** One entry of the riichi lookahead row the HUD renders under `reach`. */
-export interface SimCandidate {
-  tile: string;
-  confidence: number;
 }
 
 export type RankedDecision = Pick<EngineDecision, 'candidates' | 'riichi_lookahead'>;

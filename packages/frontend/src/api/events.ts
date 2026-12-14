@@ -1,5 +1,7 @@
+import type { ExitAnimationTiming } from '@akagi-ng/shared/desktop';
+import type { EngineStatus, RecommendationData } from '@akagi-ng/shared/engine';
+
 import { parseEngineStatus, parseRecommendations } from '@/lib/engine-payload';
-import type { EngineStatus, ExitAnimationTiming, RecommendationData } from '@/types';
 
 /** Stops listening; every `on…` below returns one. */
 type Unsubscribe = () => void;

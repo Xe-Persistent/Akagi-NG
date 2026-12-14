@@ -7,11 +7,13 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import type { IpcResult } from '@akagi-ng/shared/ipc';
+import type { Settings, SettingsPatch } from '@akagi-ng/shared/settings';
 import log from 'electron-log/main';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { registerSettingsHandlers } from '../../src/app/ipc/settings.js';
-import { type AppSettings, getSettingsManager } from '../../src/services/settings-manager.js';
+import { getSettingsManager } from '../../src/services/settings-manager.js';
 import {
   BrowserWindow,
   invokeIpc,
@@ -46,9 +48,8 @@ describe('the settings IPC surface', () => {
   const projectRoot = useTempProjectRootForFile('akagi-ipc-settings');
 
   let deps: ReturnType<typeof services>;
-  type UpdateResult = { success: true; data: AppSettings } | { success: false; error: string };
-  function update(updates: Record<string, unknown>) {
-    return invokeIpc<UpdateResult>('settings:update', { id: 1 }, updates);
+  function update(updates: SettingsPatch) {
+    return invokeIpc<IpcResult<Settings>>('settings:update', { id: 1 }, updates);
   }
 
   beforeEach(() => {
@@ -169,7 +170,7 @@ describe('the settings IPC surface', () => {
     const bind = Promise.withResolvers<void>();
     deps.mitm.start.mockReturnValueOnce(bind.promise);
     const first = update({ mitm: { enabled: true } });
-    const read = invokeIpc<AppSettings>('settings:get');
+    const read = invokeIpc<Settings>('settings:get');
     const second = update({ locale: 'ja-JP' });
     await vi.waitFor(() => expect(deps.mitm.start).toHaveBeenCalledTimes(1));
     bind.reject(new Error('EADDRINUSE'));

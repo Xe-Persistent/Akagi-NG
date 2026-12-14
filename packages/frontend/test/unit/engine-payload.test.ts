@@ -1,8 +1,9 @@
+import { type EngineStatus, NOTICE_KINDS, type RecommendationData } from '@akagi-ng/shared/engine';
 import { describe, expect, it } from 'vitest';
 
 import { parseEngineStatus, parseRecommendations } from '@/lib/engine-payload';
 
-function validStatus() {
+function validStatus(): EngineStatus {
   return {
     connection: 'connected',
     model: 'ready',
@@ -12,9 +13,9 @@ function validStatus() {
   };
 }
 
-function validRecommendations() {
+function validRecommendations(): RecommendationData {
   return {
-    recommendations: [{ action: 'discard', confidence: 0.82, tile: '5mr' }],
+    recommendations: [{ action: '5mr', confidence: 0.82, tile: '5mr' }],
     engine_type: 'local',
     fallback_used: false,
     circuit_open: false,
@@ -46,10 +47,21 @@ describe('reading an engine status payload', () => {
     expect(parseEngineStatus({ ...validStatus(), notice: { kind: 'runtime_error' } })).toBeNull();
   });
 
-  it('accepts a notice and the absence of one', () => {
-    const withNotice = { ...validStatus(), notice: { kind: 'left_game', seq: 3 } };
-    expect(parseEngineStatus(withNotice)).toEqual(withNotice);
-    expect(parseEngineStatus({ ...validStatus(), notice: null })).not.toBeNull();
+  it.each(NOTICE_KINDS)('preserves the sequence of a %s notice', (kind) => {
+    const status = { ...validStatus(), notice: { kind, seq: 3 } } satisfies EngineStatus;
+    expect(parseEngineStatus(status)).toEqual(status);
+  });
+
+  it('accepts the local fallback while the configured source is MJOT', () => {
+    const status = { ...validStatus(), inference: 'mjot' } satisfies EngineStatus;
+    const data = {
+      ...validRecommendations(),
+      engine_type: 'local',
+      fallback_used: true,
+      circuit_open: true,
+    } satisfies RecommendationData;
+    expect(parseEngineStatus(status)).toEqual(status);
+    expect(parseRecommendations(data)).toEqual(data);
   });
 });
 
@@ -66,7 +78,7 @@ describe('reading a recommendations payload', () => {
         { action: '9p', confidence: null },
         { action: '1p', confidence: 0 },
       ],
-    };
+    } satisfies RecommendationData;
     expect(parseRecommendations(payload)).toEqual(payload);
     expect(parseRecommendations({ ...payload, recommendations: [{ action: '9p' }] })).toBeNull();
   });
@@ -84,7 +96,7 @@ describe('reading a recommendations payload', () => {
           sim_candidates: [{ tile: '5pr', confidence: 0.6 }],
         },
       ],
-    };
+    } satisfies RecommendationData;
 
     expect(parseRecommendations(payload)).toEqual(payload);
   });

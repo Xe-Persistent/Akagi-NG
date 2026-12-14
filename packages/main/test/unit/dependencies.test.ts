@@ -6,15 +6,16 @@
  * round too: anything imported must be a production dependency, since a
  * devDependency is not bundled either.
  */
+import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import { builtinModules } from 'node:module';
-import { join } from 'node:path';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
 
 const repoRoot = fileURLToPath(new URL('../../../../', import.meta.url));
-const WORKSPACES = ['packages/main', 'packages/frontend'];
+const WORKSPACES = ['packages/main', 'packages/frontend', 'packages/shared'];
 
 /** Provided by the runtime the app ships with, so a devDependency is correct. */
 const DEV_IS_FINE = new Set(['electron']);
@@ -25,7 +26,7 @@ function walk(dir: string, out: string[] = []): string[] {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const path = join(dir, entry.name);
     if (entry.isDirectory()) walk(path, out);
-    else if (/\.tsx?$/.test(entry.name) && !entry.name.endsWith('.d.ts')) out.push(path);
+    else if (/\.(?:[cm]?ts|tsx)$/.test(entry.name)) out.push(path);
   }
   return out;
 }
@@ -34,7 +35,7 @@ function walk(dir: string, out: string[] = []): string[] {
  * Only real module syntax counts: a doc comment that happens to quote
  * `require("Protol.liqi_struct_pb")` is a Lua snippet, not an import.
  */
-function bareSpecifiers(file: string): string[] {
+function importSpecifiers(file: string): string[] {
   const source = readFileSync(file, 'utf8');
   const pattern =
     /^\s*(?:import|export)\s+(?:[^'"]*?\sfrom\s*)?['"]([^'"]+)['"]|^\s*import\s*\(\s*['"]([^'"]+)['"]\s*\)/gm;
@@ -42,7 +43,7 @@ function bareSpecifiers(file: string): string[] {
   return [...source.matchAll(pattern)]
     .map((match) => match[1] ?? match[2])
     .filter((specifier): specifier is string => Boolean(specifier))
-    .filter((specifier) => !specifier.startsWith('.') && !specifier.startsWith('@/'))
+    .filter((specifier) => !specifier.startsWith('@/'))
     .filter(
       (specifier) => !specifier.startsWith('node:') && !BUILTINS.has(specifier.split('/')[0]!),
     )
@@ -64,26 +65,46 @@ function manifest(workspace: string) {
   };
 }
 
-const workspaceNames = new Set(WORKSPACES.map((workspace) => manifest(workspace).name));
-
-/** Every package the workspace's source imports, minus its own workspace siblings. */
-function importedPackages(workspace: string): Set<string> {
+/** A sibling workspace must also be declared for the packaged app to resolve it. */
+function inspectImports(workspace: string) {
+  const root = join(repoRoot, workspace);
   const imported = new Set<string>();
-  for (const file of walk(join(repoRoot, workspace, 'src'))) {
-    for (const specifier of bareSpecifiers(file)) {
-      const pkg = packageName(specifier);
-      if (!workspaceNames.has(pkg)) imported.add(pkg);
+  const outside: string[] = [];
+  for (const file of walk(join(root, 'src'))) {
+    for (const specifier of importSpecifiers(file)) {
+      if (!specifier.startsWith('.')) {
+        imported.add(packageName(specifier));
+      } else if (relative(root, resolve(dirname(file), specifier)).startsWith(`..${sep}`)) {
+        outside.push(`${relative(root, file)} -> ${specifier}`);
+      }
     }
   }
-  return imported;
+  return { imported, outside };
 }
+
+it('loads the Liqi extractor with the default Node export conditions', () => {
+  const usage = execFileSync(
+    process.execPath,
+    ['--import', 'tsx', 'scripts/extract-liqi.ts', '--help'],
+    {
+      cwd: repoRoot,
+      encoding: 'utf8',
+    },
+  );
+  expect(usage).toContain('Usage: extract-liqi');
+});
 
 describe('the dependencies each workspace declares', () => {
   for (const workspace of WORKSPACES) {
     const { name, dependencies, devDependencies } = manifest(workspace);
+    const { imported, outside } = inspectImports(workspace);
+
+    it(`keeps relative imports and re-exports inside ${name}`, () => {
+      expect(outside).toEqual([]);
+    });
 
     it(`covers every package ${name} imports`, () => {
-      const undeclared = [...importedPackages(workspace)].filter(
+      const undeclared = [...imported].filter(
         (pkg) => !dependencies.includes(pkg) && !devDependencies.includes(pkg),
       );
 
@@ -91,7 +112,7 @@ describe('the dependencies each workspace declares', () => {
     });
 
     it(`keeps the packages ${name} imports at runtime out of devDependencies`, () => {
-      const devOnly = [...importedPackages(workspace)].filter(
+      const devOnly = [...imported].filter(
         (pkg) => devDependencies.includes(pkg) && !DEV_IS_FINE.has(pkg),
       );
 

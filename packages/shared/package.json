@@ -9,17 +9,35 @@
     "dist"
   ],
   "exports": {
+    "./desktop": {
+      "types": "./src/desktop.ts"
+    },
+    "./engine": {
+      "types": "./src/engine.ts",
+      "browser": "./src/engine.ts",
+      "development": "./src/engine.ts",
+      "default": "./dist/engine.js"
+    },
+    "./ipc": {
+      "types": "./src/ipc.ts"
+    },
     "./mahjong": {
       "types": "./src/mahjong.ts",
       "browser": "./src/mahjong.ts",
       "development": "./src/mahjong.ts",
       "default": "./dist/mahjong.js"
     },
+    "./online": {
+      "types": "./src/online.ts"
+    },
     "./platforms": {
       "types": "./src/platforms.ts",
       "browser": "./src/platforms.ts",
       "development": "./src/platforms.ts",
       "default": "./dist/platforms.js"
+    },
+    "./settings": {
+      "types": "./src/settings.ts"
     }
   }
 }

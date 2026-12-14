@@ -2,7 +2,8 @@ import { existsSync, readFileSync, renameSync } from 'node:fs';
 import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { MAJSOUL_SERVERS, type MajsoulServer } from '@akagi-ng/shared/platforms';
+import { MAJSOUL_SERVERS } from '@akagi-ng/shared/platforms';
+import type { Settings, SettingsPatch } from '@akagi-ng/shared/settings';
 import { app } from 'electron';
 import type { Schema } from 'electron-store';
 import Store from 'electron-store';
@@ -19,49 +20,7 @@ import {
 
 const logger = createLogger('Settings');
 
-export interface MITMConfig {
-  enabled: boolean;
-  port: number;
-  upstream: string;
-}
-
-export interface ModelConfig {
-  model_4p: string;
-  model_3p: string;
-}
-
-/**
- * Online inference settings, named `ot` to stay compatible with v1.0.8 files.
- * The API key is deliberately absent: it lives encrypted in `secrets.json`.
- */
-export interface OnlineSettings {
-  online: boolean;
-  /** Fixed official endpoint; shown read-only so a key cannot be sent elsewhere. */
-  server: string;
-  /** Model id per player count; empty lets the server pick its default. */
-  model_4p: string;
-  model_3p: string;
-  /** `/v3/react` budget in milliseconds, clamped to 500–3000. */
-  react_timeout_ms: number;
-}
-
-export interface AppSettings {
-  log_level: string;
-  locale: string;
-  game_url: string;
-  majsoul_server: MajsoulServer;
-  mitm: MITMConfig;
-  model_config: ModelConfig;
-  ot: OnlineSettings;
-}
-
-export type SettingsPatch = {
-  [K in keyof AppSettings]?: AppSettings[K] extends object
-    ? Partial<AppSettings[K]>
-    : AppSettings[K];
-};
-
-function readSchema(defaults: AppSettings): Schema<AppSettings> {
+function readSchema(defaults: Settings): Schema<Settings> {
   const path = join(getProjectRoot(), 'assets', 'settings.schema.json');
   const schema: unknown = JSON.parse(readFileSync(path, 'utf8'));
   const fields = isRecord(schema) && schema.properties;
@@ -74,11 +33,11 @@ function readSchema(defaults: AppSettings): Schema<AppSettings> {
 class InvalidSettingsFile extends Error {}
 
 // Conf would silently treat a non-object JSON document as an empty store.
-function parseSettings(text: string): AppSettings {
-  let value: AppSettings;
+function parseSettings(text: string): Settings {
+  let value: Settings;
   try {
     // Electron Store fills defaults and validates the object after deserialization.
-    value = JSON.parse(text.replace(/^\uFEFF/, '')) as AppSettings;
+    value = JSON.parse(text.replace(/^\uFEFF/, '')) as Settings;
   } catch {
     throw new InvalidSettingsFile('Invalid JSON in settings.json');
   }
@@ -94,7 +53,7 @@ function detectSystemLocale(): string {
   return 'en-US';
 }
 
-function getDefaultSettings(): AppSettings {
+function getDefaultSettings(): Settings {
   return {
     log_level: 'info',
     locale: detectSystemLocale(),
@@ -120,14 +79,14 @@ function getDefaultSettings(): AppSettings {
 }
 
 export class SettingsManager {
-  private readonly store: Store<AppSettings>;
+  private readonly store: Store<Settings>;
 
   constructor() {
     const cwd = join(getProjectRoot(), 'config');
     const defaults = getDefaultSettings();
     const schema = readSchema(defaults);
     const open = () =>
-      new Store<AppSettings>({
+      new Store<Settings>({
         cwd,
         defaults,
         schema,
@@ -162,13 +121,13 @@ export class SettingsManager {
   }
 
   /** A snapshot, so a caller cannot mutate the store through the returned object. */
-  public getSettings(): AppSettings {
+  public getSettings(): Settings {
     return structuredClone(this.store.store);
   }
 
   public updateSettings(updates: SettingsPatch) {
     const current = this.store.store;
-    const newSettings: AppSettings = {
+    const newSettings: Settings = {
       ...current,
       ...updates,
       // The nested objects are merged so a patch that only carries one field
@@ -196,11 +155,11 @@ export class SettingsManager {
   }
 
   /** Roll back a failed runtime change without reapplying patch transformations. */
-  public restoreSettings(snapshot: AppSettings): void {
+  public restoreSettings(snapshot: Settings): void {
     this.store.store = snapshot;
   }
 
-  public resetSettings(): AppSettings {
+  public resetSettings(): Settings {
     const defaults = getDefaultSettings();
     this.store.store = defaults;
     // The key is not one of the settings any more: it lives in the encrypted

@@ -1,9 +1,9 @@
+import type { EngineNotice, EngineStatus } from '@akagi-ng/shared/engine';
 import { useEffect, useEffectEvent, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { TOAST_DURATION_DEFAULT, TOAST_DURATION_SHORT } from '@/config/constants';
 import { notify } from '@/lib/notify';
-import type { EngineNotice, EngineStatus } from '@/types';
 
 /** The toast types this hook can raise; the label decides which one. */
 type ToastType = 'info' | 'success' | 'warning' | 'error';

@@ -1,3 +1,5 @@
+import type { IpcResult } from '@akagi-ng/shared/ipc';
+import type { KeyInfo, KeyStatus, RemoteModel, ServerHealth } from '@akagi-ng/shared/online';
 import { useEffect, useState } from 'react';
 
 import {
@@ -8,18 +10,11 @@ import {
   fetchOnlineModelsApi,
   saveKeyApi,
 } from '@/api/online';
-import type {
-  OnlineHealth,
-  OnlineKeyInfo,
-  OnlineKeyStatus,
-  OnlineModel,
-  OnlineResult,
-} from '@/types';
 
 interface KeyState {
-  keyInfo: OnlineKeyInfo | null;
-  keyStatus: OnlineKeyStatus | null;
-  models: OnlineModel[];
+  keyInfo: KeyInfo | null;
+  keyStatus: KeyStatus | null;
+  models: RemoteModel[];
   keyError: string | null;
   changingKey: boolean;
 }
@@ -105,7 +100,7 @@ export function accountActions(publish: (snapshot: KeyState) => void) {
 export function useOnlineAccount(enabled: boolean) {
   const [account, setAccount] = useState(INITIAL);
   const [actions] = useState(() => accountActions(setAccount));
-  const [health, setHealth] = useState<OnlineResult<OnlineHealth> | 'pending' | null>(null);
+  const [health, setHealth] = useState<IpcResult<ServerHealth> | 'pending' | null>(null);
 
   useEffect(() => {
     if (enabled) void actions.reload();

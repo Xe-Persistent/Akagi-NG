@@ -1,5 +1,6 @@
 import 'react-toastify/dist/ReactToastify.css';
 
+import type { ExitAnimationTiming } from '@akagi-ng/shared/desktop';
 import { lazy, Suspense, use, useEffect, useEffectEvent, useState } from 'react';
 import { ToastContainer } from 'react-toastify';
 
@@ -20,7 +21,6 @@ import {
 } from '@/config/constants';
 import { useTheme } from '@/hooks/useTheme';
 import { isHudWindow } from '@/lib/routing';
-import type { ExitAnimationTiming } from '@/types';
 
 const Dashboard = lazy(() => import('@/pages/Dashboard'));
 const Hud = lazy(() => import('@/pages/HUD'));

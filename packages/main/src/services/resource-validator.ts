@@ -1,12 +1,9 @@
 import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 
-import { getProjectRoot } from '../shared/paths.js';
+import type { ResourceStatus } from '@akagi-ng/shared/desktop';
 
-export interface ResourceStatus {
-  /** Whether at least one loadable model file is present. */
-  models: boolean;
-}
+import { getProjectRoot } from '../shared/paths.js';
 
 /** Checks that the model files the app needs are present next to the executable. */
 export class ResourceValidator {

@@ -7,15 +7,13 @@
  * the boundary: everything between them — the kyoku window, the request, the
  * mapping and the broadcast — is the production path.
  */
+import type { RecommendationData } from '@akagi-ng/shared/engine';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { STANDARD_RULES } from '../../src/protocol/room-rules.js';
 import { EngineService } from '../../src/services/engine/engine-service.js';
 import { ModelRunner } from '../../src/services/engine/model-runner.js';
-import type {
-  EngineDecision,
-  RecommendationData,
-} from '../../src/services/engine/recommendation-mapper.js';
+import type { EngineDecision } from '../../src/services/engine/recommendation-mapper.js';
 import { engineStatus } from '../../src/services/engine-status.js';
 import { clearApiKey, writeApiKey } from '../../src/services/online/secret-store.js';
 import { getSettingsManager } from '../../src/services/settings-manager.js';

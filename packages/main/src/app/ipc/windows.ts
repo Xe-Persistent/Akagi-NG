@@ -1,9 +1,9 @@
+import type { GameLaunchResult, StartGameOptions } from '@akagi-ng/shared/desktop';
 import { BrowserWindow, ipcMain } from 'electron';
 
 import type { MitmProxyManager } from '../../services/capture/mitm-proxy.js';
 import { isSafeWindow } from '../../shared/utils.js';
 import type { WindowManager } from '../window-manager.js';
-import type { GameLaunchResult, GameWindowOptions } from '../windows/game-launch.js';
 
 /** Window controls and launching the game window. */
 export function registerWindowHandlers(
@@ -14,7 +14,7 @@ export function registerWindowHandlers(
 
   ipcMain.handle(
     'start-game',
-    async (_event, options: GameWindowOptions): Promise<GameLaunchResult> => {
+    async (_event, options: StartGameOptions): Promise<GameLaunchResult> => {
       // If the port was already occupied, the listener belongs to another app.
       if (options.useMitm && !proxy.running) return { ok: false, reason: 'proxy' };
       return windowManager.createGameWindow(options);

@@ -10,11 +10,12 @@
  */
 import { readFileSync, writeFileSync } from 'node:fs';
 
+import type { IpcResult } from '@akagi-ng/shared/ipc';
+import type { KeyStatus, OnlineReplies } from '@akagi-ng/shared/online';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { registerOnlineHandlers } from '../../src/app/ipc/online.js';
 import { readApiKey, secretsPath, writeApiKey } from '../../src/services/online/secret-store.js';
-import type { KeyStatus, OnlineReplies, OnlineResult } from '../../src/services/online/types.js';
 import {
   invokeIpc,
   openedExternal,
@@ -47,7 +48,7 @@ const KEY_STATUS: KeyStatus = {
 };
 
 function invoke<C extends keyof OnlineReplies>(channel: C, ...args: unknown[]) {
-  return invokeIpc<OnlineResult<OnlineReplies[C]>>(channel, { id: 1 }, ...args);
+  return invokeIpc<IpcResult<OnlineReplies[C]>>(channel, { id: 1 }, ...args);
 }
 
 interface Route {
@@ -316,11 +317,10 @@ describe('the online IPC surface', () => {
 
       const result = await invoke('online:redeem', 'CODE-1', 'buyer@example.test');
 
-      expect(result).toMatchObject({
+      expect(result).toStrictEqual({
         success: true,
-        data: { keyLast4: '1234', plan: 'pro-yearly' },
+        data: { keyLast4: '1234', plan: 'pro-yearly', expiresAt: '2028-01-01', extended: false },
       });
-      expect(JSON.stringify(result)).not.toContain('sk-minted-1234');
       expect(readApiKey()).toBe('sk-minted-1234');
       expect(engine.refreshInferenceSource).toHaveBeenCalledTimes(1);
     });
@@ -435,24 +435,35 @@ describe('the online IPC surface', () => {
       expect(engine.refreshInferenceSource).not.toHaveBeenCalled();
     });
 
-    it('stores the key a settled purchase carries and announces the source', async () => {
-      stubFetch({
+    it.each([
+      ['key', 'sk-bought-9999'],
+      ['code', 'CODE-1'],
+    ])('stores the key without exposing the checkout %s', async (field, value) => {
+      const calls = stubFetch({
         '/creem/create-checkout': { body: CHECKOUT },
         '/creem/result': {
           body: {
             status: 'ready',
-            key: 'sk-bought-9999',
+            [field]: value,
             plan: 'pro',
             expires_at: '2028-01-01',
             days: 30,
           },
         },
+        '/v3/redeem': { body: { key: 'sk-bought-9999' } },
       });
       await invoke('online:start-purchase', 'pro-30');
 
       const polled = await invoke('online:poll-purchase');
 
-      expect(polled).toMatchObject({ success: true, data: { status: 'ready', stored: true } });
+      expect(polled).toStrictEqual({
+        success: true,
+        data: { status: 'ready', plan: 'pro', expiresAt: '2028-01-01', days: 30, stored: true },
+      });
+      const redemptions = calls.filter((call) => call.url === `${BASE}/v3/redeem`);
+      expect(redemptions.map((call) => call.body)).toEqual(
+        field === 'code' ? [{ code: value }] : [],
+      );
       expect(readApiKey()).toBe('sk-bought-9999');
       expect(engine.refreshInferenceSource).toHaveBeenCalledTimes(1);
     });

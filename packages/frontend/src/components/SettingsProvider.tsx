@@ -1,3 +1,4 @@
+import type { Settings } from '@akagi-ng/shared/settings';
 import { type ReactNode, useCallback, useEffect, useMemo, useReducer, useRef } from 'react';
 
 import { onLocaleChanged } from '@/api/events';
@@ -12,7 +13,6 @@ import { SettingsContext, type UpdateSetting } from '@/contexts/SettingsContext'
 import i18n from '@/i18n/i18n';
 import { notify } from '@/lib/notify';
 import { createSettingsState, settingsReducer } from '@/lib/settings-reducer';
-import type { Settings } from '@/types';
 
 interface SettingsProviderProps {
   children: ReactNode;

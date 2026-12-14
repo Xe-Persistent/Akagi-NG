@@ -1,4 +1,4 @@
-import type { ResourceStatus } from '@/types';
+import type { GameLaunchResult, ResourceStatus, StartGameOptions } from '@akagi-ng/shared/desktop';
 
 /**
  * The window and app commands the renderer sends to the main process.
@@ -41,16 +41,6 @@ export function openExternal(url: string): Promise<void> {
 export function toggleHud(show: boolean): Promise<void> {
   return window.electron.invoke<void>('toggle-hud', show);
 }
-
-export interface StartGameOptions {
-  url: string;
-  useMitm: boolean;
-}
-
-/** Why a launch produced no window; the renderer picks the wording. */
-export type GameLaunchFailure = 'proxy' | 'url';
-
-export type GameLaunchResult = { ok: true } | { ok: false; reason: GameLaunchFailure };
 
 export function startGame(options: StartGameOptions): Promise<GameLaunchResult> {
   return window.electron.invoke<GameLaunchResult>('start-game', options);

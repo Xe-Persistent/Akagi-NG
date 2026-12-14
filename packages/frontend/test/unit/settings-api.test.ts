@@ -1,3 +1,4 @@
+import type { Settings } from '@akagi-ng/shared/settings';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -6,7 +7,6 @@ import {
   resetSettingsApi,
   saveSettingsApi,
 } from '@/api/settings';
-import type { Settings } from '@/types';
 
 const settings: Settings = {
   log_level: 'info',
@@ -82,5 +82,15 @@ describe('the settings IPC wrappers', () => {
     );
 
     await expect(saveSettingsApi(settings)).rejects.toThrow('schema rejected');
+  });
+
+  it('sends a nested patch unchanged and returns the complete confirmed snapshot', async () => {
+    const patch = { ot: { model_3p: 'sanma' } };
+    const confirmed = { ...settings, ot: { ...settings.ot, ...patch.ot } };
+    const invoke = vi.fn(async () => ({ success: true, data: confirmed }));
+    stubElectron(invoke);
+
+    await expect(saveSettingsApi(patch)).resolves.toEqual(confirmed);
+    expect(invoke).toHaveBeenCalledExactlyOnceWith('settings:update', patch);
   });
 });

@@ -1,8 +1,8 @@
+import type { EngineStatus } from '@akagi-ng/shared/engine';
 import { describe, expect, it } from 'vitest';
 
 import { TOAST_DURATION_DEFAULT, TOAST_DURATION_SHORT } from '@/config/constants';
 import { projectNotices } from '@/hooks/useEngineToasts';
-import type { EngineStatus } from '@/types';
 
 function status(patch: Partial<EngineStatus> = {}): EngineStatus {
   return {

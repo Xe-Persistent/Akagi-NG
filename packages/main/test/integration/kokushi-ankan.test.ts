@@ -1,10 +1,10 @@
+import type { EngineStatus, RecommendationData } from '@akagi-ng/shared/engine';
 import { expect, it } from 'vitest';
 
 import { MajsoulBridge } from '../../src/protocol/majsoul/bridge.js';
 import { ingestCapturedFrame } from '../../src/services/capture/frame-ingest.js';
 import { EngineService } from '../../src/services/engine/engine-service.js';
-import type { RecommendationData } from '../../src/services/engine/recommendation-mapper.js';
-import { type EngineStatus, engineStatus } from '../../src/services/engine-status.js';
+import { engineStatus } from '../../src/services/engine-status.js';
 import { messagesOn, resetSentMessages } from '../electron-stub.js';
 import { hasEngineFor } from '../engine-availability.js';
 import {

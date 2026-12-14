@@ -1,3 +1,4 @@
+import type { GameLaunchFailure, GameLaunchResult } from '@akagi-ng/shared/desktop';
 import { BrowserWindow, nativeTheme } from 'electron';
 
 import { createLogger } from '../../logging/index.js';
@@ -11,12 +12,7 @@ import {
 import type { EngineService } from '../../services/engine/engine-service.js';
 import { GAME_WINDOW_HEIGHT, GAME_WINDOW_WIDTH } from '../../shared/constants.js';
 import { isSafeWindow } from '../../shared/utils.js';
-import {
-  classifyLoadFailure,
-  type GameLaunchFailure,
-  type GameLaunchResult,
-  type GameWindowOptions,
-} from './game-launch.js';
+import { classifyLoadFailure, type GameWindowOptions } from './game-launch.js';
 
 const logger = createLogger('GameWindow');
 

@@ -1,7 +1,7 @@
+import type { Settings } from '@akagi-ng/shared/settings';
 import { describe, expect, it } from 'vitest';
 
 import { createSettingsState, settingsReducer } from '@/lib/settings-reducer';
-import type { Settings } from '@/types';
 
 const settings: Settings = {
   log_level: 'info',

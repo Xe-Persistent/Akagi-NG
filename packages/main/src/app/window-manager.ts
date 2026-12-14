@@ -1,10 +1,11 @@
+import type { GameLaunchResult } from '@akagi-ng/shared/desktop';
 import type { BrowserWindow, Tray } from 'electron';
 
 import type { EngineService } from '../services/engine/engine-service.js';
 import { safeSend } from '../shared/utils.js';
 import { setupTray } from './tray.js';
 import { DashboardWindow } from './windows/dashboard-window.js';
-import type { GameLaunchResult, GameWindowOptions } from './windows/game-launch.js';
+import type { GameWindowOptions } from './windows/game-launch.js';
 import { GameWindow } from './windows/game-window.js';
 import { HudWindow } from './windows/hud-window.js';
 

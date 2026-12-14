@@ -1,3 +1,5 @@
+import type { IpcResult } from '@akagi-ng/shared/ipc';
+import type { PurchaseStatus } from '@akagi-ng/shared/online';
 import { useEffect, useEffectEvent, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -10,7 +12,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
-import type { OnlinePurchaseStatus, OnlineResult } from '@/types';
 
 /** Creem's status flips within seconds of the payment; three seconds is idle enough. */
 const PURCHASE_POLL_MS = 3000;
@@ -32,7 +33,7 @@ interface OnlinePurchaseDialogProps {
 
 /** A slow request must finish before the next three-second wait begins. */
 export function watchPurchase(
-  onResult: (result: OnlineResult<OnlinePurchaseStatus>) => void,
+  onResult: (result: IpcResult<PurchaseStatus>) => void,
   onStored: () => void,
 ) {
   let closed = false;
@@ -57,7 +58,7 @@ type Checkout =
   | { phase: 'loading' | 'starting' }
   | { phase: 'choose' }
   | { phase: 'pending'; resumedProduct?: string }
-  | { phase: 'finished'; result: OnlinePurchaseStatus };
+  | { phase: 'finished'; result: PurchaseStatus };
 
 /** Closing discards the view. The main process keeps the order for the next visit. */
 export function OnlinePurchaseDialog({ open, onOpenChange, onStored }: OnlinePurchaseDialogProps) {

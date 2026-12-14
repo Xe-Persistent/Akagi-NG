@@ -1,14 +1,13 @@
-import type { Settings } from '@/types';
+import type { IpcResult } from '@akagi-ng/shared/ipc';
+import type { Settings, SettingsPatch } from '@akagi-ng/shared/settings';
 
 /** Thin wrappers over the settings IPC channels; the provider owns the state. */
 export function fetchSettingsApi(): Promise<Settings> {
   return window.electron.invoke<Settings>('settings:get');
 }
 
-type SaveResult = { success: true; data: Settings } | { success: false; error: string };
-
-export async function saveSettingsApi(settings: Settings): Promise<Settings> {
-  const result = await window.electron.invoke<SaveResult>('settings:update', settings);
+export async function saveSettingsApi(settings: SettingsPatch): Promise<Settings> {
+  const result = await window.electron.invoke<IpcResult<Settings>>('settings:update', settings);
   if (!result.success) throw new Error(result.error);
   return result.data;
 }

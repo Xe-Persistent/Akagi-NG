@@ -1,35 +1,17 @@
-import type {
-  EngineNotice,
-  EngineStatus,
-  Recommendation,
-  RecommendationData,
-  SimCandidate,
-} from '@/types';
+import {
+  CONNECTION_STATES,
+  type EngineNotice,
+  type EngineStatus,
+  INFERENCE_SOURCES,
+  MODEL_STATES,
+  NOTICE_KINDS,
+  type Recommendation,
+  type RecommendationData,
+  type SimCandidate,
+} from '@akagi-ng/shared/engine';
 
-/**
- * The engine's broadcasts cross a process boundary, where a rename on one side
- * is not a compile error on the other. These guards are the boundary: a payload
- * that does not describe what the HUD renders is dropped by the caller instead
- * of reaching a component that would throw on it.
- *
- * Only the shape the renderer reads is checked, field by field: a new field the
- * main process adds stays allowed, and a field that disappears is caught.
- */
-
-const CONNECTIONS = ['idle', 'connected'] as const;
-const MODEL_STATES = ['idle', 'loading', 'ready', 'failed'] as const;
-const INFERENCES = ['local', 'mjot'] as const;
-const NOTICE_KINDS: readonly EngineNotice['kind'][] = [
-  'parse_failed',
-  'runtime_error',
-  'syncing',
-  'left_game',
-  'game_disconnected',
-];
-
-/** A string the payload may carry, narrowed to the listed literals. */
 function isOneOf<T extends string>(value: unknown, allowed: readonly T[]): value is T {
-  return typeof value === 'string' && (allowed as readonly string[]).includes(value);
+  return allowed.some((choice) => choice === value);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -66,9 +48,9 @@ export function parseEngineStatus(payload: unknown): EngineStatus | null {
   if (!isRecord(payload)) return null;
 
   const { connection, model, inference, notice } = payload;
-  if (!isOneOf(connection, CONNECTIONS)) return null;
+  if (!isOneOf(connection, CONNECTION_STATES)) return null;
   if (!isOneOf(model, MODEL_STATES)) return null;
-  if (!isOneOf(inference, INFERENCES)) return null;
+  if (!isOneOf(inference, INFERENCE_SOURCES)) return null;
   if (payload.modelName !== null && typeof payload.modelName !== 'string') return null;
   if (notice !== null && !isNotice(notice)) return null;
 
@@ -86,7 +68,7 @@ export function parseRecommendations(payload: unknown): RecommendationData | nul
 
   const { recommendations, engine_type, fallback_used, circuit_open, model } = payload;
   if (!Array.isArray(recommendations) || !recommendations.every(isRecommendation)) return null;
-  if (!isOneOf(engine_type, ['mjot', 'local'])) return null;
+  if (!isOneOf(engine_type, INFERENCE_SOURCES)) return null;
   if (typeof fallback_used !== 'boolean' || typeof circuit_open !== 'boolean') return null;
   if (model !== undefined && typeof model !== 'string') return null;
 

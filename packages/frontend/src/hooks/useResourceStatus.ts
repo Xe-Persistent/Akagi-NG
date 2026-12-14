@@ -1,7 +1,7 @@
+import type { ResourceStatus } from '@akagi-ng/shared/desktop';
 import { useEffect, useState } from 'react';
 
 import { checkResourceStatus } from '@/api/desktop';
-import type { ResourceStatus } from '@/types';
 
 /**
  * Reads the install-level resource status once per mount. `null` means the

@@ -1,3 +1,4 @@
+import type { ExitAnimationTiming } from '@akagi-ng/shared/desktop';
 import { app, type BrowserWindow, ipcMain, type IpcMainEvent } from 'electron';
 
 import { createLogger } from '../logging/index.js';
@@ -14,12 +15,6 @@ import { isSafeWindow, safeSend } from '../shared/utils.js';
 import type { WindowManager } from './window-manager.js';
 
 const logger = createLogger('Shutdown');
-
-/** What the dashboard needs to play the stopped screen. */
-export interface ExitAnimationTiming {
-  fadeMs: number;
-  holdMs: number;
-}
 
 const EXIT_ANIMATION_TIMING: ExitAnimationTiming = {
   fadeMs: EXIT_ANIMATION_FADE_MS,

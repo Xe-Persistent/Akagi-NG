@@ -1,3 +1,4 @@
+import type { Settings } from '@akagi-ng/shared/settings';
 import { useTranslation } from 'react-i18next';
 
 import { OnlineAccountFields } from '@/components/settings/OnlineAccountFields';
@@ -8,7 +9,6 @@ import { Switch } from '@/components/ui/switch';
 import type { UpdateSetting } from '@/contexts/SettingsContext';
 import { useOnlineAccount } from '@/hooks/useOnlineAccount';
 import { useSettings } from '@/hooks/useSettings';
-import type { Settings } from '@/types';
 
 interface ModelConfigSectionProps {
   settings: Settings;

@@ -1,3 +1,4 @@
+import type { RecommendationData, SimCandidate } from '@akagi-ng/shared/engine';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -5,7 +6,6 @@ import { afterEach, expect, it, vi } from 'vitest';
 import StreamPlayer from '@/components/StreamPlayer';
 import StreamRecommendation from '@/components/StreamRecommendation';
 import { GameContext } from '@/contexts/GameContext';
-import type { RecommendationData } from '@/types';
 
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 
@@ -24,7 +24,7 @@ it('shows the recommended tile without a ring when unranked and draws a real zer
 });
 
 it('uses a riichi ranking in place of the single declaration tile', () => {
-  const render = (sim_candidates: { tile: string; confidence: number }[]) =>
+  const render = (sim_candidates: SimCandidate[]) =>
     renderToStaticMarkup(
       createElement(StreamRecommendation, {
         action: 'reach',

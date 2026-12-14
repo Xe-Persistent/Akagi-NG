@@ -1,3 +1,5 @@
+import type { IpcResult } from '@akagi-ng/shared/ipc';
+import type { RedeemOutcome } from '@akagi-ng/shared/online';
 import { useActionState, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
@@ -12,7 +14,6 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
-import type { OnlineRedeemResult, OnlineResult } from '@/types';
 
 interface OnlineRedeemDialogProps {
   open: boolean;
@@ -80,7 +81,7 @@ function RedeemForm({ configured, last4, expiresAt, onStored }: RedeemFormProps)
   const renewing = configured && renew;
 
   const [state, submit, isPending] = useActionState(
-    async (_previous: OnlineResult<OnlineRedeemResult> | null, form: FormData) => {
+    async (_previous: IpcResult<RedeemOutcome> | null, form: FormData) => {
       const field = (name: string): string => {
         const value = form.get(name);
         return typeof value === 'string' ? value : '';

@@ -1,3 +1,4 @@
+import type { Settings } from '@akagi-ng/shared/settings';
 import { Activity, ShoppingCart, Ticket } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -11,7 +12,6 @@ import { SettingsItem } from '@/components/ui/settings-item';
 import { SettingsSelect } from '@/components/ui/settings-select';
 import type { UpdateSetting } from '@/contexts/SettingsContext';
 import type { OnlineAccount } from '@/hooks/useOnlineAccount';
-import type { Settings } from '@/types';
 
 interface OnlineAccountFieldsProps {
   settings: Settings;

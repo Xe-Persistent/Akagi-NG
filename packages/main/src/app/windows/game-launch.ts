@@ -1,19 +1,8 @@
+import type { GameLaunchFailure, StartGameOptions } from '@akagi-ng/shared/desktop';
+
 import { isRecord } from '../../shared/utils.js';
 
-/** What the renderer asks for when it opens the game window. */
-export interface GameWindowOptions {
-  url?: string;
-  /** Route the page through our MITM proxy instead of the debugger API. */
-  useMitm?: boolean;
-}
-
-/**
- * Why a launch produced no window. The renderer picks the wording, because only
- * it knows the user's language.
- */
-export type GameLaunchFailure = 'proxy' | 'url';
-
-export type GameLaunchResult = { ok: true } | { ok: false; reason: GameLaunchFailure };
+export type GameWindowOptions = Partial<StartGameOptions>;
 
 /** Proxy failures: the window never reached the game because it had no route. */
 const PROXY_ERROR_CODES = new Set(['ERR_PROXY_CONNECTION_FAILED', 'ERR_TUNNEL_CONNECTION_FAILED']);

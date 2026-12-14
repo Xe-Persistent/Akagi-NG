@@ -1,8 +1,9 @@
+import type { ResourceStatus } from '@akagi-ng/shared/desktop';
+import type { ModelState } from '@akagi-ng/shared/engine';
 import { useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { notify } from '@/lib/notify';
-import type { ModelState, ResourceStatus } from '@/types';
 
 /** One id for the install-level warning, so raising and clearing it agree. */
 const MODELS_MISSING_TOAST = 'models_missing';

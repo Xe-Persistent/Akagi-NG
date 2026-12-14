@@ -1,7 +1,7 @@
+import type { EngineStatus, RecommendationData } from '@akagi-ng/shared/engine';
 import { describe, expect, it } from 'vitest';
 
 import { resolveIndicatorStatus } from '@/components/ui/model-status-indicator';
-import type { EngineStatus, RecommendationData } from '@/types';
 
 const CONNECTED: EngineStatus = {
   connection: 'connected',

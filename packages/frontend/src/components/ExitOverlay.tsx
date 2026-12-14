@@ -1,8 +1,8 @@
+import type { ExitAnimationTiming } from '@akagi-ng/shared/desktop';
 import { useEffect, useEffectEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { BrandMark } from '@/components/BrandMark';
-import type { ExitAnimationTiming } from '@/types';
 
 interface ExitOverlayProps {
   timing: ExitAnimationTiming;

@@ -1,9 +1,11 @@
+import type { InferenceSource, RecommendationData } from '@akagi-ng/shared/engine';
+
 import { createLogger } from '../../logging/index.js';
 import type { BridgeOutput } from '../../protocol/base-bridge.js';
 import { type RoomRules, STANDARD_RULES } from '../../protocol/room-rules.js';
 import { broadcastToWindows } from '../../shared/broadcast.js';
 import type { MJAIEvent, StartGameEvent } from '../../shared/schema/mjai.js';
-import { engineStatus, type InferenceSource } from '../engine-status.js';
+import { engineStatus } from '../engine-status.js';
 import { CloudDecisionService } from '../online/cloud-decision.js';
 import { DEFAULT_BASE_URL } from '../online/inference-client.js';
 import { KyokuStream } from '../online/kyoku-stream.js';
@@ -11,7 +13,7 @@ import { readApiKey } from '../online/secret-store.js';
 import type { OnlineConfig } from '../online/types.js';
 import { getSettingsManager } from '../settings-manager.js';
 import { ModelRunner } from './model-runner.js';
-import type { EngineDecision, RecommendationData } from './recommendation-mapper.js';
+import type { EngineDecision } from './recommendation-mapper.js';
 import {
   describeCandidate,
   describeRecommendation,

@@ -1,8 +1,8 @@
+import type { EngineStatus, RecommendationData } from '@akagi-ng/shared/engine';
 import { useTranslation } from 'react-i18next';
 
 import { useGame } from '@/hooks/useGame';
 import { cn } from '@/lib/utils';
-import type { EngineStatus, RecommendationData } from '@/types';
 
 const DOT_BASE_CLASS =
   'absolute top-2 left-2 z-indicator h-2.5 w-2.5 rounded-full shadow-sm transition-colors duration-500';

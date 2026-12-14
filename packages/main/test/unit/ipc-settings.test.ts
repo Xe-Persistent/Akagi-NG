@@ -47,6 +47,7 @@ describe('the settings IPC surface', () => {
   const projectRoot = useTempProjectRootForFile('akagi-ipc-settings');
 
   let deps: ReturnType<typeof services>;
+  let resetModels: ReturnType<typeof registerSettingsHandlers>;
   function update(updates: SettingsPatch) {
     return invokeIpc('settings:update', { id: 1 }, updates);
   }
@@ -58,7 +59,7 @@ describe('the settings IPC surface', () => {
     getSettingsManager().resetSettings();
 
     deps = services();
-    registerSettingsHandlers(deps.windowManager, deps);
+    resetModels = registerSettingsHandlers(deps.windowManager, deps);
   });
 
   it('hands the renderer a snapshot of the current settings', async () => {
@@ -217,6 +218,46 @@ describe('the settings IPC surface', () => {
     await update({ ot: { online: true } });
 
     expect(deps.engine.refreshInferenceSource).toHaveBeenCalledTimes(1);
+  });
+
+  it('resets both online slots after queued edits and informs all windows', async () => {
+    new BrowserWindow();
+    new BrowserWindow();
+    const local = getSettingsManager().getSettings().model_config;
+    const edit = update({
+      ot: { online: true, model_3p: 'three', model_4p: 'four', react_timeout_ms: 1200 },
+    });
+    await resetModels();
+    expect((await edit).success).toBe(true);
+    expect(getSettingsManager().getSettings()).toMatchObject({
+      model_config: local,
+      ot: { online: true, model_3p: '', model_4p: '', react_timeout_ms: 1200 },
+    });
+    expect(messagesOn('online:models-reset')).toHaveLength(2);
+    expect(deps.engine.refreshInferenceSource).toHaveBeenCalledTimes(1);
+  });
+
+  it('clears unsaved renderer choices even if the stored models are already empty', async () => {
+    new BrowserWindow();
+    const write = vi.spyOn(getSettingsManager(), 'updateSettings');
+    await resetModels();
+    expect(write).not.toHaveBeenCalled();
+    expect(messagesOn('online:models-reset')).toHaveLength(1);
+    write.mockRestore();
+  });
+
+  it('resets both models after a failed proxy change rolls back', async () => {
+    await update({ ot: { model_3p: 'old-3', model_4p: 'old-4' } });
+    const bind = Promise.withResolvers<void>();
+    deps.mitm.start.mockReturnValueOnce(bind.promise);
+    const failed = update({ mitm: { enabled: true }, ot: { model_3p: 'temp' } });
+    await vi.waitFor(() => expect(deps.mitm.start).toHaveBeenCalledOnce());
+    const resetting = resetModels();
+    bind.reject(new Error('EADDRINUSE'));
+    await resetting;
+    expect((await failed).success).toBe(false);
+    expect(getSettingsManager().getSettings().ot).toMatchObject({ model_3p: '', model_4p: '' });
+    expect(messagesOn('online:models-reset')).toHaveLength(1);
   });
 
   it('tells every open window about a locale change', async () => {

@@ -14,7 +14,7 @@ export function registerIpcHandlers(
   capture?: CaptureControls,
 ) {
   registerWindowHandlers(windowManager, capture?.mitm);
-  registerSettingsHandlers(windowManager, capture);
-  registerOnlineHandlers(capture?.engine);
+  const resetModels = registerSettingsHandlers(windowManager, capture);
+  registerOnlineHandlers(capture?.engine, resetModels);
   registerSystemHandlers(updaterManager);
 }

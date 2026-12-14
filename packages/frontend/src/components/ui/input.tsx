@@ -20,9 +20,6 @@ const inputVariants = cva(
   },
 );
 
-/** The default field, for `PasswordInput`, which renders its own `input`. */
-export const inputClassName = inputVariants({ size: '3' });
-
 type InputProps = Omit<ComponentProps<'input'>, 'size'> & VariantProps<typeof inputVariants>;
 
 const Input = ({ className, type, size = '3', ref, ...props }: InputProps) => {

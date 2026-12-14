@@ -1,18 +1,14 @@
-import type { Settings } from '@akagi-ng/shared/settings';
+import type { Settings, SettingsPatch } from '@akagi-ng/shared/settings';
 import { createContext } from 'react';
 
-import type { Paths, PathValue } from '@/types';
+export type UpdateSettings = (patch: SettingsPatch) => void;
 
-/** Writes one field of the settings graph, with the path and value type-checked together. */
-export type UpdateSetting = <const P extends Readonly<Paths<Settings>>>(
-  path: P,
-  value: PathValue<Settings, [...P]>,
-) => void;
-
-export interface SettingsContextType {
+interface SettingsContextType {
   settings: Settings;
   isRestored: boolean;
-  updateSetting: UpdateSetting;
+  isRestoring: boolean;
+  updateSettings: UpdateSettings;
+  flushSettings: () => Promise<Settings | null> | undefined;
   restoreDefaults: () => void;
   refreshSettings: () => Promise<void>;
 }

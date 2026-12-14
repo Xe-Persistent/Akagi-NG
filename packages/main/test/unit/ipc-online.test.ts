@@ -100,12 +100,18 @@ describe('the online IPC surface', () => {
   useTempProjectRoot('akagi-ipc-online');
 
   let engine: ReturnType<typeof stubEngine>;
+  const resetModels = vi.fn(async () => {});
+
+  function registerHandlers() {
+    resetIpcListeners();
+    registerOnlineHandlers(engine, resetModels);
+  }
 
   beforeEach(() => {
-    resetIpcListeners();
     resetOpenedExternal();
     engine = stubEngine();
-    registerOnlineHandlers(engine);
+    resetModels.mockClear();
+    registerHandlers();
   });
 
   afterEach(() => {
@@ -147,6 +153,23 @@ describe('the online IPC surface', () => {
   });
 
   describe('storing a key', () => {
+    it('can replace an unreadable old ciphertext after validating the new key', async () => {
+      writeFileSync(
+        secretsPath(),
+        JSON.stringify({
+          online_api_key: Buffer.from('foreign ciphertext').toString('base64'),
+          other: 'preserved',
+        }),
+      );
+      const calls = stubFetch({ '/v3/key': { body: KEY_STATUS_WIRE } });
+      expect(await invoke('online:key-info')).toMatchObject({ success: false });
+      expect(await invoke('online:set-key', KEY)).toEqual({ success: true, data: KEY_STATUS });
+      expect(calls).toHaveLength(1);
+      expect(readApiKey()).toBe(KEY);
+      expect(readFileSync(secretsPath(), 'utf8')).toContain('preserved');
+      expect(resetModels).toHaveBeenCalledExactlyOnceWith();
+    });
+
     it('refuses anything that is not text', async () => {
       for (const value of ['', '   ', null, 42]) {
         const result = await invoke('online:set-key', value);
@@ -388,6 +411,31 @@ describe('the online IPC surface', () => {
       });
       expect(readApiKey()).toBe('');
     });
+  });
+
+  it('clears online model choices for a replacement or a confirmed change of plan only', async () => {
+    let plan = 'pro';
+    stubFetch({
+      '/v3/key': () => ({ body: { ...KEY_STATUS_WIRE, plan } }),
+      '/v3/redeem': { body: { extended: true } },
+    });
+    writeApiKey(KEY);
+    await invoke('online:set-key', KEY);
+    await invoke('online:redeem', 'CODE-1', '', true);
+    expect(resetModels).not.toHaveBeenCalled();
+    plan = 'max';
+    await invoke('online:redeem', 'CODE-2', '', true);
+    expect(resetModels).toHaveBeenCalledTimes(1);
+    await invoke('online:set-key', 'new-key');
+    expect(resetModels).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps a successful redemption when resetting the model choices fails', async () => {
+    resetModels.mockRejectedValueOnce(new Error('settings unavailable'));
+    stubFetch({ '/v3/redeem': { body: { key: KEY } }, '/v3/key': { body: KEY_STATUS_WIRE } });
+    expect(await invoke('online:redeem', 'CODE-1')).toMatchObject({ success: true });
+    expect(readApiKey()).toBe(KEY);
+    expect(engine.refreshInferenceSource).toHaveBeenCalledTimes(1);
   });
 
   describe('the Creem purchase flow', () => {

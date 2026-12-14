@@ -5,6 +5,7 @@ import { createLogger, setLogLevel } from '../../logging/index.js';
 import type { MitmProxyManager } from '../../services/capture/mitm-proxy.js';
 import type { EngineService } from '../../services/engine/engine-service.js';
 import { getSettingsManager } from '../../services/settings-manager.js';
+import { broadcastToWindows } from '../../shared/broadcast.js';
 import { errorMessage } from '../../shared/errors.js';
 import { safeSend } from '../../shared/utils.js';
 import type { WindowManager } from '../window-manager.js';
@@ -105,4 +106,15 @@ export function registerSettingsHandlers(
   handle('settings:reset', (event) => enqueue(() => save(event.sender)));
 
   handle('settings:get-models', () => settings.getAvailableModels());
+
+  return function resetOnlineModels() {
+    return enqueue(() => {
+      const { model_3p, model_4p } = settings.getSettings().ot;
+      if (model_3p || model_4p) {
+        settings.updateSettings({ ot: { model_3p: '', model_4p: '' } });
+      }
+      // A window can still have an unsaved selection when both stored slots are empty.
+      broadcastToWindows('online:models-reset');
+    });
+  };
 }

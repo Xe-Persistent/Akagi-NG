@@ -1,4 +1,5 @@
 import type { IpcResult, OnlineRequests } from '@akagi-ng/shared/ipc';
+import type { KeyStatus } from '@akagi-ng/shared/online';
 import { ipcMain } from 'electron';
 
 import { createLogger } from '../../logging/index.js';
@@ -7,6 +8,8 @@ import { InferenceClient } from '../../services/online/inference-client.js';
 import { PurchaseManager } from '../../services/online/purchase-manager.js';
 import {
   assertCanStoreSecrets,
+  readApiKey,
+  readKeyForReplacement,
   readKeyInfo,
   readStoredApiKey,
   writeApiKey,
@@ -44,17 +47,35 @@ function requireText(value: unknown, missing: string): string {
   return text;
 }
 
-function accountClient() {
-  const apiKey = readStoredApiKey();
-  if (!apiKey) throw new Error('There is no stored API key');
-  return new InferenceClient({ apiKey });
+function requireKey(missing = 'There is no stored API key') {
+  const key = readStoredApiKey();
+  if (!key) throw new Error(missing);
+  return key;
 }
+
+type Plan = Pick<KeyStatus, 'plan' | 'expiresAt'>;
 
 export function registerOnlineHandlers(
   engine: Pick<EngineService, 'refreshInferenceSource'> | undefined,
+  resetModels: () => Promise<void>,
 ) {
   const purchases = new PurchaseManager();
   let changingKey = false;
+  let account: { key: string; plan: string } | undefined;
+  let revision = 0;
+
+  async function refreshSource(key: string, next: Plan, keyChanged: boolean) {
+    const oldPlan = account?.key === key ? account.plan : '';
+    account = { key, plan: next.plan };
+    revision++;
+    if (keyChanged || (oldPlan && next.plan && next.plan !== oldPlan)) {
+      // A failed settings write must not prompt a second payment or redemption.
+      await resetModels().catch((error: unknown) => {
+        logger.error('Could not reset the online models', error);
+      });
+    }
+    engine?.refreshInferenceSource();
+  }
 
   // A redeemed code or paid claim can yield a key only once. Reject a
   // competing writer before either request can spend the other credential.
@@ -74,17 +95,24 @@ export function registerOnlineHandlers(
   }
 
   handleOnline('online:key-info', readKeyInfo);
-  handleOnline('online:key-status', () => accountClient().keyStatus());
-  handleOnline('online:models', () => accountClient().models());
+  handleOnline('online:key-status', async () => {
+    const key = requireKey();
+    const request = ++revision;
+    const status = await new InferenceClient({ apiKey: key }).keyStatus();
+    if (request === revision && !changingKey) account = { key, plan: status.plan };
+    return status;
+  });
+  handleOnline('online:models', () => new InferenceClient({ apiKey: requireKey() }).models());
   handleOnline('online:health', () => InferenceClient.health());
 
-  handleOnline('online:set-key', (key) =>
+  handleOnline('online:set-key', (input) =>
     changeKey(async () => {
-      const apiKey = requireText(key, 'The API key is empty');
+      const apiKey = requireText(input, 'The API key is empty');
       assertCanStoreSecrets();
+      const previous = readKeyForReplacement();
       const status = await new InferenceClient({ apiKey }).keyStatus();
       writeApiKey(apiKey);
-      engine?.refreshInferenceSource();
+      await refreshSource(apiKey, status, previous !== apiKey);
       return status;
     }),
   );
@@ -92,6 +120,8 @@ export function registerOnlineHandlers(
   handleOnline('online:clear-key', () => {
     requireIdleKey();
     purchases.clearKey();
+    revision++;
+    account = undefined;
     engine?.refreshInferenceSource();
     return { configured: false, last4: '' };
   });
@@ -100,27 +130,26 @@ export function registerOnlineHandlers(
     changeKey(async () => {
       const redeemCode = requireText(code, 'The code is empty');
       if (typeof renew !== 'boolean') throw new Error('Invalid renewal option');
-      const renewKey = renew ? readStoredApiKey() : '';
-      if (renew && !renewKey) throw new Error('There is no stored key to renew');
-      if (!renew) assertCanStoreSecrets();
-
+      const renewKey = renew ? requireKey('There is no stored key to renew') : undefined;
+      const previous = renewKey ?? readKeyForReplacement();
+      assertCanStoreSecrets();
       const result = await new InferenceClient({ apiKey: '' }).redeem(redeemCode, {
         email: typeof email === 'string' ? email : undefined,
         renewKey,
       });
       const stored = result.key ?? (result.extended ? renewKey : '');
       if (!stored) throw new Error('The code was accepted but no key was returned');
-      if (result.key) {
-        writeApiKey(result.key);
-        engine?.refreshInferenceSource();
-      }
+      if (result.key) writeApiKey(result.key);
 
       // The code is spent. A failed status check cannot undo the redemption.
       const status = await new InferenceClient({ apiKey: stored }).keyStatus().catch(() => null);
+      const plan = status?.plan || result.plan;
+      const expiresAt = status?.expiresAt || result.expiresAt;
+      await refreshSource(stored, { plan, expiresAt }, previous !== stored);
       return {
         keyLast4: stored.slice(-4),
-        plan: status?.plan || result.plan,
-        expiresAt: status?.expiresAt || result.expiresAt,
+        plan,
+        expiresAt,
         extended: result.extended,
       };
     }),
@@ -137,8 +166,13 @@ export function registerOnlineHandlers(
 
   handleOnline('online:poll-purchase', async () => {
     requireIdleKey();
+    const previous = readApiKey();
+    const joined = purchases.isPolling;
     const status = await purchases.poll();
-    if (status.stored) engine?.refreshInferenceSource();
+    if (status.stored && !joined) {
+      const key = readApiKey();
+      await refreshSource(key, status, key !== previous);
+    }
     return status;
   });
 }

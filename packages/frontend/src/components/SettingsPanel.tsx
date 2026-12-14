@@ -19,7 +19,9 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import { ErrorBoundary } from '@/components/ui/error-boundary';
 import { Separator } from '@/components/ui/separator';
 import { useAvailableModels } from '@/hooks/useAvailableModels';
+import { useOnlineAccount } from '@/hooks/useOnlineAccount';
 import { useSettings } from '@/hooks/useSettings';
+import { errorMessage } from '@/lib/error';
 import { notify } from '@/lib/notify';
 
 import { ConnectionSection } from './settings/ConnectionSection';
@@ -33,13 +35,14 @@ interface SettingsPanelProps {
 
 export default function SettingsPanel({ open, onClose }: SettingsPanelProps) {
   const { t } = useTranslation();
-  const { settings, isRestored, updateSetting, restoreDefaults, refreshSettings } = useSettings();
+  const { settings, isRestored, updateSettings, restoreDefaults, refreshSettings } = useSettings();
+  const account = useOnlineAccount(open && settings.ot.online);
+  const availableModels = useAvailableModels(open);
 
   const [isRestoreDialogOpen, setIsRestoreDialogOpen] = useState(false);
   const [isUpdatingProtocol, setIsUpdatingProtocol] = useState(false);
 
   /* The refetch belongs to the panel opening, not to the callback's identity. */
-  const availableModels = useAvailableModels(open);
   const refreshOnOpen = useEffectEvent(refreshSettings);
 
   // Every open panel re-reads from the main process, so an edit made elsewhere
@@ -54,9 +57,7 @@ export default function SettingsPanel({ open, onClose }: SettingsPanelProps) {
       await updateLiqi();
       notify.success(t('notify.proto_updated'));
     } catch (error) {
-      notify.error(
-        `${t('notify.proto_update_failed')}: ${error instanceof Error ? error.message : String(error)}`,
-      );
+      notify.error(`${t('notify.proto_update_failed')}: ${errorMessage(error)}`);
     } finally {
       setIsUpdatingProtocol(false);
     }
@@ -99,14 +100,15 @@ export default function SettingsPanel({ open, onClose }: SettingsPanelProps) {
             )}
           >
             <div className='grid grid-cols-2 gap-x-6 gap-y-8'>
-              <GeneralSection settings={settings} updateSetting={updateSetting} />
-              <ConnectionSection settings={settings} updateSetting={updateSetting} />
+              <GeneralSection settings={settings} updateSettings={updateSettings} />
+              <ConnectionSection settings={settings} updateSettings={updateSettings} />
 
               <div className='col-span-2'>
                 <ModelConfigSection
-                  availableModels={availableModels}
                   settings={settings}
-                  updateSetting={updateSetting}
+                  updateSettings={updateSettings}
+                  account={account}
+                  availableModels={availableModels}
                 />
               </div>
 

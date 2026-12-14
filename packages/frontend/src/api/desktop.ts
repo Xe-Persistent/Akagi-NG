@@ -1,4 +1,5 @@
 import type { StartGameOptions } from '@akagi-ng/shared/desktop';
+import type { Settings } from '@akagi-ng/shared/settings';
 
 export function minimizeWindow() {
   return window.electron.invoke('minimize-window');
@@ -17,8 +18,10 @@ export function closeWindow() {
   return window.electron.invoke('close-window');
 }
 
-export function requestShutdown() {
-  return window.electron.invoke('request-shutdown');
+export async function requestShutdown(pendingSave?: Promise<Settings | null>) {
+  if (pendingSave && !(await pendingSave)) return false;
+  await window.electron.invoke('request-shutdown');
+  return true;
 }
 
 /** Tells the main process the stopped screen has finished its fade and hold. */

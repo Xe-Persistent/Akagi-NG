@@ -118,6 +118,8 @@
     "hud_desc": "AI 出牌建議將在獨立的 HUD 視窗中即時顯示",
     "shutdown_confirm_title": "確認退出",
     "shutdown_confirm_desc": "確定要退出 Akagi NG 嗎？這將關閉後台服務，所有連線將會中斷。",
+    "shutdown_save_failed": "無法儲存最新設定。仍要離開並捨棄未儲存的變更嗎？",
+    "shutdown_discard": "不儲存並離開",
     "stopped_title": "應用程式已停止",
     "stopped_desc": "感謝您使用 Akagi NG",
     "open_settings": "開啟設定",

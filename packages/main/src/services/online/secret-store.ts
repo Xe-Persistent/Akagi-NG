@@ -37,16 +37,22 @@ export function assertCanStoreSecrets(): void {
   if (existing) accessSync(path, constants.W_OK);
 }
 
-/** Only a missing secret is empty. Management callers need to see storage failures. */
-export function readSecret(name: string): string {
+/** Missing entries are empty. Only an unreadable ciphertext produces null. */
+function decryptSecret(name: string): string | null {
   const encoded = readStore()?.[name];
   if (encoded === undefined) return '';
 
   try {
     return safeStorage.decryptString(Buffer.from(encoded, 'base64'));
   } catch {
-    throw new Error('The stored credential could not be decrypted');
+    return null;
   }
+}
+
+export function readSecret(name: string): string {
+  const value = decryptSecret(name);
+  if (value === null) throw new Error('The stored credential could not be decrypted');
+  return value;
 }
 
 /** Apply all changes with a single file replacement. An empty value clears a secret. */
@@ -80,6 +86,13 @@ export function readStoredApiKey(): string {
   // An explicit refresh invalidates the old key even when reading fails.
   cachedKey = null;
   cachedKey = readSecret(KEY_NAME);
+  return cachedKey;
+}
+
+/** An explicit replacement may proceed even if the previous key cannot be decrypted. */
+export function readKeyForReplacement(): string | null {
+  cachedKey = null;
+  cachedKey = decryptSecret(KEY_NAME);
   return cachedKey;
 }
 

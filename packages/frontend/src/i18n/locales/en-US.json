@@ -118,6 +118,8 @@
     "hud_desc": "AI recommendations are shown in a dedicated HUD window",
     "shutdown_confirm_title": "Confirm Shutdown",
     "shutdown_confirm_desc": "Are you sure you want to quit Akagi NG? This will exit the application and disconnect all connections.",
+    "shutdown_save_failed": "The latest settings could not be saved. Quit anyway and discard the unsaved changes?",
+    "shutdown_discard": "Quit without saving",
     "stopped_title": "Application Stopped",
     "stopped_desc": "Thank you for using Akagi NG.",
     "open_settings": "Open Settings",

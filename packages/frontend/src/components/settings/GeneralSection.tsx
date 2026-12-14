@@ -4,16 +4,16 @@ import { useTranslation } from 'react-i18next';
 import { SettingsItem } from '@/components/ui/settings-item';
 import { SettingsSelect } from '@/components/ui/settings-select';
 import { SUPPORTED_LOCALES } from '@/config/locales';
-import type { UpdateSetting } from '@/contexts/SettingsContext';
+import type { UpdateSettings } from '@/contexts/SettingsContext';
 import { useTheme } from '@/hooks/useTheme';
-import type { Theme } from '@/types';
+import type { Theme } from '@/lib/theme';
 
 interface GeneralSectionProps {
   settings: Settings;
-  updateSetting: UpdateSetting;
+  updateSettings: UpdateSettings;
 }
 
-export function GeneralSection({ settings, updateSetting }: GeneralSectionProps) {
+export function GeneralSection({ settings, updateSettings }: GeneralSectionProps) {
   const { t } = useTranslation();
   const { theme, setTheme } = useTheme();
   return (
@@ -23,9 +23,9 @@ export function GeneralSection({ settings, updateSetting }: GeneralSectionProps)
       <SettingsItem label={t('settings.general.locale')}>
         <SettingsSelect
           value={settings.locale}
-          onValueChange={(val) => updateSetting(['locale'], val)}
+          onValueChange={(locale) => updateSettings({ locale })}
           placeholder={t('settings.general.select_language')}
-          options={SUPPORTED_LOCALES.map((loc) => ({ value: loc.value, label: loc.label }))}
+          options={SUPPORTED_LOCALES}
         />
       </SettingsItem>
 
@@ -44,7 +44,7 @@ export function GeneralSection({ settings, updateSetting }: GeneralSectionProps)
       <SettingsItem label={t('settings.general.log_level')}>
         <SettingsSelect
           value={settings.log_level}
-          onValueChange={(val) => updateSetting(['log_level'], val)}
+          onValueChange={(level) => updateSettings({ log_level: level })}
           placeholder={t('settings.general.select_level')}
           options={[
             { value: 'error', label: 'ERROR' },

@@ -39,7 +39,7 @@ interface HeaderProps {
 export function Header({ isLaunching, onLaunch, onOpenSettings }: HeaderProps) {
   const { t, i18n } = useTranslation();
   const { theme, setTheme } = useTheme();
-  const { updateSetting } = useSettings();
+  const { updateSettings } = useSettings();
   const { isHudActive, setHudVisible } = useGame();
   const [isMaximized, setIsMaximized] = useState(false);
 
@@ -79,10 +79,7 @@ export function Header({ isLaunching, onLaunch, onOpenSettings }: HeaderProps) {
             {t('app.launch_game')}
           </Button>
 
-          <Select
-            value={i18n.language}
-            onValueChange={(locale) => updateSetting(['locale'], locale)}
-          >
+          <Select value={i18n.language} onValueChange={(locale) => updateSettings({ locale })}>
             <SelectTrigger
               aria-label={t('settings.general.locale')}
               className='no-drag aspect-square h-full justify-center rounded-2 border-none bg-transparent p-0 text-muted-foreground shadow-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-0 focus-visible:ring-offset-0 [&>svg:last-child]:hidden'

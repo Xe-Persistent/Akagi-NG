@@ -59,6 +59,7 @@ export interface IpcEvents {
   'engine:recommendations': [data: RecommendationData];
   'window-state-changed': [maximized: boolean];
   'hud-visibility-changed': [visible: boolean];
+  'online:models-reset': [];
   'locale-changed': [locale: string];
   'exit-animation-start': [timing: ExitAnimationTiming];
   'app:update-available': [version: string];

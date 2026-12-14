@@ -10,12 +10,12 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { SettingsItem } from '@/components/ui/settings-item';
 import { SettingsSelect } from '@/components/ui/settings-select';
-import type { UpdateSetting } from '@/contexts/SettingsContext';
+import type { UpdateSettings } from '@/contexts/SettingsContext';
 import type { OnlineAccount } from '@/hooks/useOnlineAccount';
 
 interface OnlineAccountFieldsProps {
   settings: Settings;
-  updateSetting: UpdateSetting;
+  updateSettings: UpdateSettings;
   account: OnlineAccount;
 }
 
@@ -37,17 +37,18 @@ function known(value: string | number | null | undefined): string {
 const TIMEOUT_MIN_S = 0.5;
 const TIMEOUT_MAX_S = 3;
 
-/** Seconds as typed, held inside the range the service can actually honour. */
-export function clampTimeoutSeconds(raw: string, fallback: number): number {
-  const parsed = Number.parseFloat(raw);
-  if (!Number.isFinite(parsed)) return fallback;
-  return Math.min(TIMEOUT_MAX_S, Math.max(TIMEOUT_MIN_S, parsed));
+export function timeoutChangeMs(draft: string | null, storedMs: number): number | null {
+  if (!draft?.trim()) return null;
+  const seconds = Number(draft);
+  if (!Number.isFinite(seconds)) return null;
+  const ms = Math.round(Math.min(TIMEOUT_MAX_S, Math.max(TIMEOUT_MIN_S, seconds)) * 1000);
+  return ms === storedMs ? null : ms;
 }
 
 /** Everything that only exists while the online model is on. */
 export function OnlineAccountFields({
   settings,
-  updateSetting,
+  updateSettings,
   account,
 }: OnlineAccountFieldsProps) {
   const { t } = useTranslation();
@@ -66,8 +67,7 @@ export function OnlineAccountFields({
   const [purchaseOpen, setPurchaseOpen] = useState(false);
   const [timeoutDraft, setTimeoutDraft] = useState<string | null>(null);
 
-  const storedSeconds = settings.ot.react_timeout_ms / 1000;
-  const timeoutValue = timeoutDraft ?? storedSeconds.toFixed(1);
+  const timeoutMs = settings.ot.react_timeout_ms;
 
   /** Empty until the first check, so the row can reserve the same space always. */
   const healthSummary = health
@@ -78,16 +78,14 @@ export function OnlineAccountFields({
 
   /** Commit on blur: a half-typed value must never become a stored setting. */
   const commitTimeout = () => {
-    const seconds = clampTimeoutSeconds(timeoutValue, storedSeconds);
+    const ms = timeoutChangeMs(timeoutDraft, timeoutMs);
     setTimeoutDraft(null);
-    updateSetting(['ot', 'react_timeout_ms'], Math.round(seconds * 1000));
+    if (ms !== null) updateSettings({ ot: { react_timeout_ms: ms } });
   };
 
-  const renderOnlineModelSelect = (modelKey: 'model_4p' | 'model_3p', game: '4p' | '3p') => {
+  const renderOnlineModelSelect = (game: '4p' | '3p') => {
+    const modelKey = `model_${game}` as const;
     const choices = models.filter((model) => model.game === game);
-    // The sentinel is ours, not a model id: a file that somehow contains it is
-    // read as "let the server decide" rather than added as a second default.
-    const stored = settings.ot[modelKey] === DEFAULT_MODEL ? '' : settings.ot[modelKey];
     // The chosen id outlives the key that could list it (a cleared key leaves it
     // behind), and a blank trigger would hide which model is actually selected:
     // `SettingsSelect` adds a stored id it cannot find. Without any choice the
@@ -108,8 +106,10 @@ export function OnlineAccountFields({
 
     return (
       <SettingsSelect
-        value={stored || DEFAULT_MODEL}
-        onValueChange={(val) => updateSetting(['ot', modelKey], val === DEFAULT_MODEL ? '' : val)}
+        value={settings.ot[modelKey] || DEFAULT_MODEL}
+        onValueChange={(model) =>
+          updateSettings({ ot: { [modelKey]: model === DEFAULT_MODEL ? '' : model } })
+        }
         placeholder={t('settings.model_config.select_model')}
         options={options}
       />
@@ -205,10 +205,10 @@ export function OnlineAccountFields({
 
       <div className='grid grid-cols-2 gap-6'>
         <SettingsItem label={t('settings.ot.model_4p')}>
-          {renderOnlineModelSelect('model_4p', '4p')}
+          {renderOnlineModelSelect('4p')}
         </SettingsItem>
         <SettingsItem label={t('settings.ot.model_3p')}>
-          {renderOnlineModelSelect('model_3p', '3p')}
+          {renderOnlineModelSelect('3p')}
         </SettingsItem>
       </div>
 
@@ -222,8 +222,8 @@ export function OnlineAccountFields({
             type='number'
             min={TIMEOUT_MIN_S}
             max={TIMEOUT_MAX_S}
-            step={0.1}
-            value={timeoutValue}
+            step={0.001}
+            value={timeoutDraft ?? String(timeoutMs / 1000)}
             aria-label={t('settings.ot.request_timeout')}
             onChange={(event) => setTimeoutDraft(event.target.value)}
             onBlur={commitTimeout}

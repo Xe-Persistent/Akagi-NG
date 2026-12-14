@@ -1,10 +1,15 @@
 import type { Settings } from '@akagi-ng/shared/settings';
 import { type ReactNode, useCallback, useEffect, useMemo, useReducer, useRef } from 'react';
 
-import { onLocaleChanged } from '@/api/events';
-import { fetchSettingsApi, resetSettingsApi, saveSettingsApi } from '@/api/settings';
-import { SETTINGS_DEBOUNCE_MS, TOAST_DURATION_DEFAULT } from '@/config/constants';
-import { SettingsContext, type UpdateSetting } from '@/contexts/SettingsContext';
+import { onLocaleChanged, onOnlineModelsReset } from '@/api/events';
+import {
+  fetchSettingsApi,
+  resetSettingsApi,
+  saveSettingsApi,
+  scheduleSettingsSave,
+} from '@/api/settings';
+import { TOAST_DURATION_DEFAULT } from '@/config/constants';
+import { SettingsContext, type UpdateSettings } from '@/contexts/SettingsContext';
 import i18n from '@/i18n/i18n';
 import { notify } from '@/lib/notify';
 import { createSettingsState, settingsReducer } from '@/lib/settings-reducer';
@@ -17,9 +22,13 @@ interface SettingsProviderProps {
 export function SettingsProvider({ children, initialSettings }: SettingsProviderProps) {
   const [state, dispatch] = useReducer(settingsReducer, initialSettings, createSettingsState);
 
-  const { settings, revision, dirty, isRestored } = state;
+  const { settings, revision, pending, isRestored } = state;
+  const dirty = Object.keys(pending).length > 0;
   const restoring = state.resetEdits !== null;
   const refreshIdRef = useRef(0);
+  const pendingSaveRef = useRef<ReturnType<typeof scheduleSettingsSave> | null>(null);
+
+  const flushSettings = useCallback(() => pendingSaveRef.current?.flush(), []);
 
   useEffect(() => {
     if (i18n.language !== settings.locale) {
@@ -31,6 +40,10 @@ export function SettingsProvider({ children, initialSettings }: SettingsProvider
     return onLocaleChanged((newLocale) => {
       dispatch({ type: 'REMOTE_UPDATE', payload: { locale: newLocale } });
     });
+  }, []);
+
+  useEffect(() => {
+    return onOnlineModelsReset(() => dispatch({ type: 'ONLINE_MODELS_RESET' }));
   }, []);
 
   useEffect(() => {
@@ -49,28 +62,30 @@ export function SettingsProvider({ children, initialSettings }: SettingsProvider
       toastId = undefined;
     };
 
-    const timer = setTimeout(() => {
+    const job = scheduleSettingsSave(async () => {
       toastId = notify.loading(i18n.t('settings.status_saving'));
-      void saveSettingsApi(settings).then(
-        (saved) => {
-          dispatch({ type: 'SYNC', payload: saved, revision });
-          finish('success');
-        },
-        (error: unknown) => {
-          console.error('Save error:', error);
-          finish('error');
-        },
-      );
-    }, SETTINGS_DEBOUNCE_MS);
+      try {
+        const saved = await saveSettingsApi(pending);
+        dispatch({ type: 'SYNC', payload: saved, revision });
+        finish('success');
+        return saved;
+      } catch (error) {
+        console.error('Save error:', error);
+        finish('error');
+        return null;
+      }
+    });
+    pendingSaveRef.current = job;
 
     return () => {
-      clearTimeout(timer);
+      job.cancel();
+      pendingSaveRef.current = null;
       if (toastId !== undefined) {
         notify.dismiss(toastId);
         toastId = undefined;
       }
     };
-  }, [dirty, restoring, revision, settings]);
+  }, [dirty, restoring, revision, pending]);
 
   const refreshSettings = useCallback(async () => {
     if (dirty || restoring) return;
@@ -100,19 +115,29 @@ export function SettingsProvider({ children, initialSettings }: SettingsProvider
     );
   }, [restoring]);
 
-  const updateSetting = useCallback<UpdateSetting>((path, value) => {
-    dispatch({ type: 'USER_UPDATE', path, value });
+  const updateSettings = useCallback<UpdateSettings>((patch) => {
+    dispatch({ type: 'USER_UPDATE', patch });
   }, []);
 
   const contextValue = useMemo(
     () => ({
       settings,
       isRestored,
-      updateSetting,
+      isRestoring: restoring,
+      flushSettings,
+      updateSettings,
       restoreDefaults,
       refreshSettings,
     }),
-    [settings, isRestored, updateSetting, restoreDefaults, refreshSettings],
+    [
+      settings,
+      isRestored,
+      restoring,
+      flushSettings,
+      updateSettings,
+      restoreDefaults,
+      refreshSettings,
+    ],
   );
 
   return <SettingsContext value={contextValue}>{children}</SettingsContext>;

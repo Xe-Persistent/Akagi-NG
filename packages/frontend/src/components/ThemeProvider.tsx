@@ -1,8 +1,7 @@
 import { type ReactNode, useEffect, useState } from 'react';
 
 import { ThemeContext } from '@/contexts/ThemeContext';
-import { isTheme, readStoredTheme, THEME_STORAGE_KEY } from '@/lib/theme';
-import type { Theme } from '@/types';
+import { isTheme, readStoredTheme, type Theme, THEME_STORAGE_KEY } from '@/lib/theme';
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const [theme, setTheme] = useState<Theme>(readStoredTheme);
@@ -22,7 +21,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const handleStorageChange = (e: StorageEvent) => {
-      if (e.key === 'theme' && isTheme(e.newValue)) {
+      if (e.key === THEME_STORAGE_KEY && isTheme(e.newValue)) {
         setTheme(e.newValue);
       }
     };

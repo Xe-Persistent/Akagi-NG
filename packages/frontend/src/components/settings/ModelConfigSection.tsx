@@ -6,13 +6,14 @@ import { Separator } from '@/components/ui/separator';
 import { SettingsItem } from '@/components/ui/settings-item';
 import { SettingsSelect } from '@/components/ui/settings-select';
 import { Switch } from '@/components/ui/switch';
-import type { UpdateSetting } from '@/contexts/SettingsContext';
-import { useOnlineAccount } from '@/hooks/useOnlineAccount';
+import type { UpdateSettings } from '@/contexts/SettingsContext';
+import type { OnlineAccount } from '@/hooks/useOnlineAccount';
 
 interface ModelConfigSectionProps {
-  availableModels: string[];
   settings: Settings;
-  updateSetting: UpdateSetting;
+  updateSettings: UpdateSettings;
+  account: OnlineAccount;
+  availableModels: string[];
 }
 
 /**
@@ -24,40 +25,26 @@ interface ModelConfigSectionProps {
  * and hiding it made the switch look like it replaced it.
  */
 export function ModelConfigSection({
-  availableModels,
   settings,
-  updateSetting,
+  updateSettings,
+  account,
+  availableModels,
 }: ModelConfigSectionProps) {
   const { t } = useTranslation();
-  // Held here rather than inside the fields so turning the online model off and
-  // on again shows what was already read instead of an empty panel.
-  const account = useOnlineAccount(settings.ot.online);
 
-  const renderLocalModelSelect = (modelKey: 'model_4p' | 'model_3p') => {
-    const stored = settings.model_config[modelKey];
-    // A stored file the directory no longer lists still has to read as itself,
-    // not as an empty box: the engine will try exactly that name. `SettingsSelect`
-    // keeps it as an extra option; only the "nothing to choose" case is ours.
-    const options =
-      availableModels.length > 0
-        ? availableModels.map((name) => ({ value: name, label: name }))
-        : [
-            {
-              value: 'none',
-              label: t('settings.model_config.no_models_found'),
-              disabled: true,
-            },
-          ];
+  const localOptions =
+    availableModels.length > 0
+      ? availableModels.map((name) => ({ value: name, label: name }))
+      : [{ value: 'none', label: t('settings.model_config.no_models_found'), disabled: true }];
 
-    return (
-      <SettingsSelect
-        value={stored}
-        onValueChange={(val) => updateSetting(['model_config', modelKey], val)}
-        placeholder={t('settings.model_config.select_model')}
-        options={options}
-      />
-    );
-  };
+  const renderLocalModelSelect = (modelKey: 'model_4p' | 'model_3p') => (
+    <SettingsSelect
+      value={settings.model_config[modelKey]}
+      onValueChange={(model) => updateSettings({ model_config: { [modelKey]: model } })}
+      placeholder={t('settings.model_config.select_model')}
+      options={localOptions}
+    />
+  );
 
   return (
     <div className='space-y-4'>
@@ -77,7 +64,7 @@ export function ModelConfigSection({
         <Switch
           aria-label={t('settings.ot.enable')}
           checked={settings.ot.online}
-          onCheckedChange={(online) => updateSetting(['ot', 'online'], online)}
+          onCheckedChange={(online) => updateSettings({ ot: { online } })}
         />
       </SettingsItem>
 
@@ -86,7 +73,7 @@ export function ModelConfigSection({
           <Separator />
           <OnlineAccountFields
             settings={settings}
-            updateSetting={updateSetting}
+            updateSettings={updateSettings}
             account={account}
           />
           <Separator />

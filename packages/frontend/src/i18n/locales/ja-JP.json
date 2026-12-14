@@ -118,6 +118,8 @@
     "hud_desc": "AIのアドバイスが専用のHUDウィンドウに表示されます",
     "shutdown_confirm_title": "Akagi NGを終了しますか？",
     "shutdown_confirm_desc": "Akagi NGを終了しますか？バックグラウンドサービスが停止し、接続が切断されます。",
+    "shutdown_save_failed": "最新の設定を保存できませんでした。変更を破棄して終了しますか？",
+    "shutdown_discard": "保存せずに終了",
     "stopped_title": "アプリケーションは終了しました",
     "stopped_desc": "Akagi NGをご利用いただきありがとうございました。",
     "open_settings": "設定を開く",

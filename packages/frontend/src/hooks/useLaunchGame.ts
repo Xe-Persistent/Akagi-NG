@@ -6,20 +6,16 @@ import { fetchSettingsApi } from '@/api/settings';
 import { useSettings } from '@/hooks/useSettings';
 import { notify } from '@/lib/notify';
 
-/**
- * Opening the game window. The stored settings are read again instead of trusted
- * from the provider, because the player may have changed the URL or the capture
- * mode in another window; the provider's copy is the fallback if that read fails.
- */
 export function useLaunchGame() {
   const { t } = useTranslation();
-  const { settings } = useSettings();
+  const { isRestoring, flushSettings } = useSettings();
   const [isLaunching, setIsLaunching] = useState(false);
 
   const launch = useCallback(async () => {
     setIsLaunching(true);
     try {
-      const current = await fetchSettingsApi().catch(() => settings);
+      const current = await (flushSettings() ?? fetchSettingsApi());
+      if (!current) return;
       const result = await startGame({
         url: current.game_url,
         useMitm: current.mitm.enabled,
@@ -35,7 +31,7 @@ export function useLaunchGame() {
     } finally {
       setIsLaunching(false);
     }
-  }, [settings, t]);
+  }, [flushSettings, t]);
 
-  return { isLaunching, launch };
+  return { isLaunching: isLaunching || isRestoring, launch };
 }

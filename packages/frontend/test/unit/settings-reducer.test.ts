@@ -29,8 +29,7 @@ describe('the settings reducer', () => {
 
     const edited = settingsReducer(restored, {
       type: 'USER_UPDATE',
-      path: ['mitm', 'port'],
-      value: 1080,
+      patch: { mitm: { port: 1080 } },
     });
 
     expect(edited.settings.mitm.port).toBe(1080);
@@ -42,19 +41,43 @@ describe('the settings reducer', () => {
     expect(state.settings.mitm.port).toBe(23410);
   });
 
+  it('merges multi-section edits without adding unedited or read-only values to the patch', () => {
+    const editing = settingsReducer(state, {
+      type: 'USER_UPDATE',
+      patch: { mitm: { enabled: true }, ot: { online: true } },
+    });
+    const next = settingsReducer(editing, {
+      type: 'USER_UPDATE',
+      patch: {
+        mitm: { port: settings.mitm.port },
+        model_config: { model_3p: 'b' },
+        locale: 'ja-JP',
+      },
+    });
+    expect(next.settings.model_config).toEqual({ ...settings.model_config, model_3p: 'b' });
+    expect(next.settings.mitm).toEqual({ ...settings.mitm, enabled: true });
+    expect(next.settings.ot).toEqual({ ...settings.ot, online: true });
+    expect(next.pending).toEqual({
+      mitm: { enabled: true, port: settings.mitm.port },
+      ot: { online: true },
+      model_config: { model_3p: 'b' },
+      locale: 'ja-JP',
+    });
+    expect(editing.pending.mitm).toEqual({ enabled: true });
+  });
+
   it('accepts a refresh matching the request revision', () => {
     const refreshed = { ...settings, log_level: 'debug' };
     const next = settingsReducer(state, { type: 'SYNC', payload: refreshed, revision: 0 });
 
     expect(next.settings.log_level).toBe('debug');
-    expect(next.dirty).toBe(false);
+    expect(next.pending).toEqual({});
   });
 
   it('preserves edits made while a refresh is pending', () => {
     const editing = settingsReducer(state, {
       type: 'USER_UPDATE',
-      path: ['mitm', 'port'],
-      value: 9999,
+      patch: { mitm: { port: 9999 } },
     });
     const next = settingsReducer(editing, {
       type: 'SYNC',
@@ -63,14 +86,13 @@ describe('the settings reducer', () => {
     });
     expect(next.settings.mitm.port).toBe(9999);
     expect(next.settings.ot).toBe(state.settings.ot);
-    expect(next.dirty).toBe(true);
+    expect(next.pending).toEqual({ mitm: { port: 9999 } });
   });
 
   it('drops a sync answering an older edit', () => {
     const edited = settingsReducer(state, {
       type: 'USER_UPDATE',
-      path: ['log_level'],
-      value: 'debug',
+      patch: { log_level: 'debug' },
     });
 
     expect(
@@ -90,7 +112,7 @@ describe('the settings reducer', () => {
         payload: { locale },
       });
       expect(changed.settings.locale).toBe(locale);
-      expect(changed.dirty).toBe(false);
+      expect(changed.pending).toEqual({});
       expect(
         settingsReducer(changed, {
           type: 'SYNC',
@@ -104,8 +126,7 @@ describe('the settings reducer', () => {
   it('ignores stale saves and refreshes across a reset', () => {
     const edited = settingsReducer(state, {
       type: 'USER_UPDATE',
-      path: ['locale'],
-      value: 'ja-JP',
+      patch: { locale: 'ja-JP' },
     });
     const pending = settingsReducer(edited, { type: 'RESTORE_START' });
     const stale = { type: 'SYNC', payload: edited.settings, revision: edited.revision } as const;
@@ -115,14 +136,30 @@ describe('the settings reducer', () => {
     expect(settingsReducer(restored, stale)).toBe(restored);
     expect(restored.settings).toEqual(settings);
     expect(restored.isRestored).toBe(true);
-    expect(restored.dirty).toBe(false);
+    expect(restored.pending).toEqual({});
+  });
+
+  it('removes a superseded locale from the patch while keeping unrelated edits', () => {
+    const edited = settingsReducer(state, {
+      type: 'USER_UPDATE',
+      patch: { log_level: 'debug' },
+    });
+    const local = settingsReducer(edited, {
+      type: 'USER_UPDATE',
+      patch: { locale: 'ja-JP' },
+    });
+    const changed = settingsReducer(local, {
+      type: 'REMOTE_UPDATE',
+      payload: { locale: 'zh-CN' },
+    });
+    expect(changed.pending).toEqual({ log_level: 'debug' });
+    expect(changed.settings.locale).toBe('zh-CN');
   });
 
   it('applies only edits made after reset began to the defaults', () => {
     const edited = settingsReducer(state, {
       type: 'USER_UPDATE',
-      path: ['log_level'],
-      value: 'debug',
+      patch: { log_level: 'debug' },
     });
     const pending = settingsReducer(edited, { type: 'RESTORE_START' });
     const language = settingsReducer(pending, {
@@ -131,8 +168,7 @@ describe('the settings reducer', () => {
     });
     const editing = settingsReducer(language, {
       type: 'USER_UPDATE',
-      path: ['mitm', 'port'],
-      value: 9999,
+      patch: { mitm: { port: 9999 } },
     });
     const restored = settingsReducer(editing, { type: 'RESTORE_SUCCESS', payload: settings });
     expect(restored.settings).toEqual({
@@ -141,26 +177,109 @@ describe('the settings reducer', () => {
       mitm: { ...settings.mitm, port: 9999 },
     });
     expect(restored.isRestored).toBe(false);
-    expect(restored.dirty).toBe(true);
+    expect(restored.pending).toEqual({ mitm: { port: 9999 } });
     expect(restored.resetEdits).toBeNull();
   });
 
   it('resumes saving the current edits when a reset fails', () => {
     const edited = settingsReducer(state, {
       type: 'USER_UPDATE',
-      path: ['log_level'],
-      value: 'debug',
+      patch: { log_level: 'debug' },
     });
     const pending = settingsReducer(edited, { type: 'RESTORE_START' });
     const failed = settingsReducer(pending, { type: 'RESTORE_FAILED' });
     expect(failed.settings).toBe(edited.settings);
-    expect(failed.dirty).toBe(true);
+    expect(failed.pending).toEqual({ log_level: 'debug' });
     expect(failed.resetEdits).toBeNull();
     const saved = settingsReducer(failed, {
       type: 'SYNC',
       payload: edited.settings,
       revision: failed.revision,
     });
-    expect(saved.dirty).toBe(false);
+    expect(saved.pending).toEqual({});
+  });
+
+  it('applies a model reset without saving it back or accepting an old refresh', () => {
+    const initial = createSettingsState({
+      ...settings,
+      ot: { ...settings.ot, model_3p: 'three', model_4p: 'four' },
+    });
+    const reset = settingsReducer(initial, { type: 'ONLINE_MODELS_RESET' });
+    expect(reset.settings.ot).toEqual(settings.ot);
+    expect(reset.settings.model_config).toBe(settings.model_config);
+    expect(reset.pending).toEqual({});
+    expect(
+      settingsReducer(reset, {
+        type: 'SYNC',
+        payload: initial.settings,
+        revision: initial.revision,
+      }),
+    ).toBe(reset);
+  });
+
+  it('discards a debounced model change from the old account but keeps unrelated edits', () => {
+    const initial = createSettingsState({
+      ...settings,
+      ot: { ...settings.ot, model_3p: 'three', model_4p: 'four' },
+    });
+    const saving = settingsReducer(initial, {
+      type: 'USER_UPDATE',
+      patch: { ot: { react_timeout_ms: 1200 } },
+    });
+    expect(saving.pending).toEqual({ ot: { react_timeout_ms: 1200 } });
+    const editing = settingsReducer(saving, {
+      type: 'USER_UPDATE',
+      patch: { ot: { model_4p: 'new' } },
+    });
+    const reset = settingsReducer(editing, { type: 'ONLINE_MODELS_RESET' });
+    expect(reset.settings.ot).toEqual({ ...settings.ot, react_timeout_ms: 1200 });
+    expect(reset.pending).toEqual({ ot: { react_timeout_ms: 1200 } });
+    expect(
+      settingsReducer(reset, {
+        type: 'SYNC',
+        payload: saving.settings,
+        revision: saving.revision,
+      }),
+    ).toBe(reset);
+    const saved = settingsReducer(reset, {
+      type: 'SYNC',
+      payload: reset.settings,
+      revision: reset.revision,
+    });
+    expect(saved.pending).toEqual({});
+  });
+
+  it('drops a pending selection even when the old account had no persisted model', () => {
+    const edited = settingsReducer(state, {
+      type: 'USER_UPDATE',
+      patch: { ot: { model_3p: 'three' } },
+    });
+    const reset = settingsReducer(edited, { type: 'ONLINE_MODELS_RESET' });
+    expect(reset.settings.ot.model_3p).toBe('');
+    expect(reset.pending).toEqual({});
+    expect(edited.pending).toEqual({ ot: { model_3p: 'three' } });
+    expect(
+      settingsReducer(reset, {
+        type: 'SYNC',
+        payload: edited.settings,
+        revision: edited.revision,
+      }),
+    ).toBe(reset);
+  });
+
+  it('replays model resets in order alongside edits made during a restore', () => {
+    const restoring = settingsReducer(state, { type: 'RESTORE_START' });
+    const edited = settingsReducer(restoring, {
+      type: 'USER_UPDATE',
+      patch: { ot: { model_3p: 'three' } },
+    });
+    const reset = settingsReducer(edited, { type: 'ONLINE_MODELS_RESET' });
+    const later = settingsReducer(reset, {
+      type: 'USER_UPDATE',
+      patch: { ot: { model_4p: 'new' } },
+    });
+    const restored = settingsReducer(later, { type: 'RESTORE_SUCCESS', payload: settings });
+    expect(restored.pending).toEqual({ ot: { model_4p: 'new' } });
+    expect(restored.settings.ot).toEqual({ ...settings.ot, model_4p: 'new' });
   });
 });

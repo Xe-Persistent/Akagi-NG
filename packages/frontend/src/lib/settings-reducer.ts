@@ -1,27 +1,22 @@
-import type { Settings } from '@akagi-ng/shared/settings';
+import { mergeSettings, type Settings, type SettingsPatch } from '@akagi-ng/shared/settings';
 
-import type { Paths, PathValue } from '@/types';
-
-type SettingPath = Paths<Settings>;
 type SettingChange =
-  | {
-      type: 'USER_UPDATE';
-      path: readonly [...SettingPath];
-      value: PathValue<Settings, SettingPath>;
-    }
-  | { type: 'REMOTE_UPDATE'; payload: { locale: string } };
+  | { type: 'USER_UPDATE'; patch: SettingsPatch }
+  | { type: 'REMOTE_UPDATE'; payload: { locale: string } }
+  | { type: 'ONLINE_MODELS_RESET' };
 
-export interface SettingsState {
+interface SettingsState {
   settings: Settings;
-  /** Invalidates replies started before an edit, locale broadcast or reset. */
+  /** Edits, broadcasts and resets invalidate responses to earlier requests. */
   revision: number;
-  dirty: boolean;
+  /** Send only edited fields so a stale snapshot cannot restore models cleared by the main process. */
+  pending: SettingsPatch;
   /** Changes received while waiting for the defaults to replace the old settings. */
   resetEdits: SettingChange[] | null;
   isRestored: boolean;
 }
 
-export type SettingsAction =
+type SettingsAction =
   | SettingChange
   | { type: 'SYNC'; payload: Settings; revision: number }
   | { type: 'RESTORE_START' }
@@ -32,36 +27,52 @@ export function createSettingsState(settings: Settings): SettingsState {
   return {
     settings,
     revision: 0,
-    dirty: false,
+    pending: {},
     resetEdits: null,
     isRestored: false,
   };
 }
 
-function applyChange(settings: Settings, change: SettingChange): Settings {
-  if (change.type === 'REMOTE_UPDATE') return { ...settings, ...change.payload };
-  const { path, value } = change;
-  if (path.length === 1) return { ...settings, [path[0]]: value };
+type FormState = Pick<SettingsState, 'settings' | 'pending'>;
 
-  const [section, field] = path;
-  return { ...settings, [section]: { ...settings[section], [field]: value } };
+function applyChange({ settings, pending }: FormState, change: SettingChange): FormState {
+  if (change.type === 'USER_UPDATE') {
+    return {
+      settings: mergeSettings(settings, change.patch),
+      pending: mergeSettings(pending, change.patch),
+    };
+  }
+
+  const patch = { ...pending };
+  if (change.type === 'REMOTE_UPDATE') {
+    delete patch.locale;
+    return { settings: { ...settings, ...change.payload }, pending: patch };
+  }
+
+  const ot = { ...settings.ot, model_3p: '', model_4p: '' };
+  if (patch.ot) {
+    const { model_3p: _three, model_4p: _four, ...other } = patch.ot;
+    if (Object.keys(other).length) patch.ot = other;
+    else delete patch.ot;
+  }
+  return { settings: { ...settings, ot }, pending: patch };
 }
 
 export function settingsReducer(state: SettingsState, action: SettingsAction): SettingsState {
   switch (action.type) {
     case 'SYNC':
       if (action.revision !== state.revision) return state;
-      return { ...state, settings: action.payload, dirty: false };
+      return { ...state, settings: action.payload, pending: {} };
 
     case 'REMOTE_UPDATE':
+    case 'ONLINE_MODELS_RESET':
     case 'USER_UPDATE': {
       const local = action.type === 'USER_UPDATE';
-      // Even a matching locale can supersede a snapshot from another window.
+      // Even a broadcast that leaves the value unchanged invalidates older snapshots.
       return {
         ...state,
-        settings: applyChange(state.settings, action),
+        ...applyChange(state, action),
         revision: state.revision + 1,
-        dirty: local || state.dirty,
         resetEdits: state.resetEdits && [...state.resetEdits, action],
         isRestored: !local && state.isRestored,
       };
@@ -74,13 +85,12 @@ export function settingsReducer(state: SettingsState, action: SettingsAction): S
     case 'RESTORE_SUCCESS': {
       const edits = state.resetEdits;
       if (!edits) return state;
-      const dirty = edits.some((edit) => edit.type === 'USER_UPDATE');
+      const form = edits.reduce(applyChange, { settings: action.payload, pending: {} });
       return {
         ...state,
-        settings: edits.reduce(applyChange, action.payload),
-        dirty,
+        ...form,
         resetEdits: null,
-        isRestored: !dirty,
+        isRestored: Object.keys(form.pending).length === 0,
       };
     }
 

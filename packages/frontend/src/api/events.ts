@@ -30,6 +30,10 @@ export function onWindowStateChanged(handler: (maximized: boolean) => void): Uns
   return window.electron.on('window-state-changed', handler);
 }
 
+export function onOnlineModelsReset(handler: () => void): Unsubscribe {
+  return window.electron.on('online:models-reset', handler);
+}
+
 export function onHudVisibilityChanged(handler: (visible: boolean) => void): Unsubscribe {
   return window.electron.on('hud-visibility-changed', handler);
 }

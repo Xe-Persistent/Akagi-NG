@@ -1,4 +1,4 @@
-import type { Theme } from '@/types';
+export type Theme = 'light' | 'dark' | 'system';
 
 /** Where the renderer keeps the theme; the inline script in `index.html` reads it too. */
 export const THEME_STORAGE_KEY = 'theme';

@@ -2,9 +2,8 @@ import { Laptop, Moon, Sun } from 'lucide-react';
 import { ToggleGroup } from 'radix-ui';
 import { useTranslation } from 'react-i18next';
 
-import { isTheme } from '@/lib/theme';
+import { isTheme, type Theme } from '@/lib/theme';
 import { cn } from '@/lib/utils';
-import type { Theme } from '@/types';
 
 interface ThemeOption {
   value: Theme;

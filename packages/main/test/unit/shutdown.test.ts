@@ -98,6 +98,10 @@ describe('ShutdownCoordinator', () => {
       },
     ]);
 
+    emitIpcMain('exit-animation-complete', { sender: { id: 2 } });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(app.quit).not.toHaveBeenCalled();
+
     emitIpcMain('exit-animation-complete', { sender: { id: 1 } });
     await shutdown;
 

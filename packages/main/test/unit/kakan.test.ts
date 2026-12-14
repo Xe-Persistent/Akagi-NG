@@ -19,11 +19,6 @@ import type { MJAIEvent } from '../../src/shared/schema/mjai.js';
 import { messagesOn, resetSentMessages } from '../electron-stub.js';
 import { hasEngineFor } from '../engine-availability.js';
 
-interface Published {
-  action: string;
-  confidence: number;
-}
-
 const events: MJAIEvent[] = readFileSync(
   new URL('../fixtures/kakan.jsonl', import.meta.url),
   'utf8',
@@ -63,14 +58,14 @@ describe.skipIf(!hasEngineFor(is3p))('a kakan nobody robs', () => {
   }, 120_000);
 
   it('loads the model, otherwise the rest would be vacuous', () => {
-    const models = messagesOn<{ model: string }>('engine:status').map((status) => status.model);
+    const models = messagesOn('engine:status').map((status) => status.model);
 
     expect(models).toContain('ready');
     expect(models).not.toContain('failed');
   });
 
   it('never lets the engine reject an event', () => {
-    const notices = messagesOn<{ notice: { kind: string } | null }>('engine:status')
+    const notices = messagesOn('engine:status')
       .map((status) => status.notice?.kind)
       .filter(Boolean);
 
@@ -117,12 +112,15 @@ describe.skipIf(!hasEngineFor(is3p))('a kakan nobody robs', () => {
   });
 
   it('publishes the HUD contract, sorted by confidence', () => {
-    const payloads = messagesOn<{ recommendations: Published[] }>('engine:recommendations');
+    const payloads = messagesOn('engine:recommendations');
 
     for (const { recommendations } of payloads) {
       expect(recommendations.length).toBeGreaterThan(0);
 
-      const confidences = recommendations.map((row) => row.confidence);
+      const confidences = recommendations.map(({ confidence }) => {
+        expect.assert(confidence !== null);
+        return confidence;
+      });
       expect(confidences).toEqual([...confidences].sort((a, b) => b - a));
     }
   });

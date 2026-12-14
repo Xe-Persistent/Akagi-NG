@@ -11,6 +11,7 @@
  */
 import { readFileSync } from 'node:fs';
 
+import type { Recommendation } from '@akagi-ng/shared/engine';
 import { beforeAll, describe, expect, it } from 'vitest';
 
 import { STANDARD_RULES } from '../../src/protocol/room-rules.js';
@@ -18,18 +19,6 @@ import { EngineService } from '../../src/services/engine/engine-service.js';
 import type { MJAIEvent } from '../../src/shared/schema/mjai.js';
 import { messagesOn, resetSentMessages } from '../electron-stub.js';
 import { hasEngineFor } from '../engine-availability.js';
-
-interface SimCandidate {
-  tile: string;
-  confidence: number;
-}
-
-interface Recommendation {
-  action: string;
-  tile?: string;
-  confidence: number;
-  sim_candidates?: SimCandidate[];
-}
 
 const events: MJAIEvent[] = readFileSync(
   new URL('../fixtures/riichi.jsonl', import.meta.url),
@@ -70,13 +59,11 @@ describe.skipIf(!hasEngineFor(is3p))('a kyoku we declare riichi in', () => {
       engine.stop();
     }
 
-    rows = messagesOn<{ recommendations: Recommendation[] }>('engine:recommendations').flatMap(
-      (payload) => payload.recommendations ?? [],
-    );
+    rows = messagesOn('engine:recommendations').flatMap((payload) => payload.recommendations);
   }, 120_000);
 
   it('loads the model, otherwise the rest would be vacuous', () => {
-    const models = messagesOn<{ model: string }>('engine:status').map((status) => status.model);
+    const models = messagesOn('engine:status').map((status) => status.model);
 
     expect(models).toContain('ready');
     expect(models).not.toContain('failed');
@@ -134,7 +121,7 @@ describe.skipIf(!hasEngineFor(is3p))('a kyoku we declare riichi in', () => {
   });
 
   it('never lets the engine reject an event', () => {
-    const notices = messagesOn<{ notice: { kind: string } | null }>('engine:status')
+    const notices = messagesOn('engine:status')
       .map((status) => status.notice?.kind)
       .filter(Boolean);
 

@@ -1,31 +1,24 @@
-import type { GameLaunchResult, ResourceStatus, StartGameOptions } from '@akagi-ng/shared/desktop';
+import type { StartGameOptions } from '@akagi-ng/shared/desktop';
 
-/**
- * The window and app commands the renderer sends to the main process.
- *
- * Channel names live here rather than at the call sites, so a handler cannot be
- * renamed on one side only, and so the renderer never spells a channel twice.
- */
-
-export function minimizeWindow(): Promise<void> {
-  return window.electron.invoke<void>('minimize-window');
+export function minimizeWindow() {
+  return window.electron.invoke('minimize-window');
 }
 
-export function maximizeWindow(): Promise<void> {
-  return window.electron.invoke<void>('maximize-window');
+export function maximizeWindow() {
+  return window.electron.invoke('maximize-window');
 }
 
-export function isWindowMaximized(): Promise<boolean> {
-  return window.electron.invoke<boolean>('is-window-maximized');
+export function isWindowMaximized() {
+  return window.electron.invoke('is-window-maximized');
 }
 
 /** Hides the dashboard to the tray; quitting is a separate command. */
-export function closeWindow(): Promise<void> {
-  return window.electron.invoke<void>('close-window');
+export function closeWindow() {
+  return window.electron.invoke('close-window');
 }
 
-export function requestShutdown(): Promise<void> {
-  return window.electron.invoke<void>('request-shutdown');
+export function requestShutdown() {
+  return window.electron.invoke('request-shutdown');
 }
 
 /** Tells the main process the stopped screen has finished its fade and hold. */
@@ -34,29 +27,29 @@ export function notifyExitAnimationComplete(): void {
 }
 
 /** Opens a URL in the system browser. The main process refuses anything but http(s). */
-export function openExternal(url: string): Promise<void> {
-  return window.electron.invoke<void>('open-external', url);
+export function openExternal(url: string) {
+  return window.electron.invoke('open-external', url);
 }
 
-export function toggleHud(show: boolean): Promise<void> {
-  return window.electron.invoke<void>('toggle-hud', show);
+export function toggleHud(show: boolean) {
+  return window.electron.invoke('toggle-hud', show);
 }
 
-export function startGame(options: StartGameOptions): Promise<GameLaunchResult> {
-  return window.electron.invoke<GameLaunchResult>('start-game', options);
+export function startGame(options: StartGameOptions) {
+  return window.electron.invoke('start-game', options);
 }
 
 /** Whether the model files the app needs are present next to the executable. */
-export function checkResourceStatus(): Promise<ResourceStatus> {
-  return window.electron.invoke<ResourceStatus>('check-resource-status');
+export function checkResourceStatus() {
+  return window.electron.invoke('check-resource-status');
 }
 
 /** The update the main process already found, for a badge that mounted later. */
-export function fetchUpdateVersionApi(): Promise<string | null> {
-  return window.electron.invoke<string | null>('app:update:get');
+export function fetchUpdateVersionApi() {
+  return window.electron.invoke('app:update:get');
 }
 
 /** Regenerates the Majsoul protocol files from the installed game client. */
-export function updateLiqi(): Promise<void> {
-  return window.electron.invoke<void>('update-liqi');
+export function updateLiqi() {
+  return window.electron.invoke('update-liqi');
 }

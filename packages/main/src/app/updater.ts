@@ -74,14 +74,9 @@ export class UpdaterManager {
       // Kept as well as broadcast: the dashboard is a lazy chunk, so its badge
       // can mount after this one-shot event has already gone out.
       this.availableVersion = latestVersion;
-      this.notifyWindow('app:update-available', latestVersion);
+      safeSend(this.windowManager.getMainWindow(), 'app:update-available', latestVersion);
     } else {
       logger.info(`Already on latest version: v${currentVersion}`);
     }
-  }
-
-  private notifyWindow(channel: string, data?: unknown) {
-    const mainWin = this.windowManager.getMainWindow();
-    safeSend(mainWin, channel, data);
   }
 }

@@ -3,15 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { EngineStatusStore } from '../../src/services/engine-status.js';
 import { messagesOn, resetSentMessages } from '../electron-stub.js';
 
-interface BroadcastStatus {
-  connection: string;
-  model: string;
-  modelName: string | null;
-  inference: string;
-  notice: { kind: string; seq: number } | null;
-}
-
-const broadcasts = () => messagesOn<BroadcastStatus>('engine:status');
+const broadcasts = () => messagesOn('engine:status');
 
 describe('the engine status store', () => {
   let store: EngineStatusStore;

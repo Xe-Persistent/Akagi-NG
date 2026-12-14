@@ -1,4 +1,3 @@
-import type { EngineStatus, RecommendationData } from '@akagi-ng/shared/engine';
 import { expect, it } from 'vitest';
 
 import { MajsoulBridge } from '../../src/protocol/majsoul/bridge.js';
@@ -78,10 +77,10 @@ async function recommendations(
     } else {
       for (const [name, fields] of actions) await feed(actionFrame(name, fields));
     }
-    const notices = messagesOn<EngineStatus>('engine:status').map((status) => status.notice?.kind);
+    const notices = messagesOn('engine:status').map((status) => status.notice?.kind);
     expect(notices).not.toContain('runtime_error');
     expect(notices).not.toContain('parse_failed');
-    return messagesOn<RecommendationData>('engine:recommendations');
+    return messagesOn('engine:recommendations');
   } finally {
     engine.stop();
   }

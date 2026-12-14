@@ -8,7 +8,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../src/services/protocol-updater.js', () => ({
-  updateMajsoulProtocol: vi.fn(async () => {}),
+  updateMajsoulProtocol: vi.fn(async () => ({ descriptor: {} })),
 }));
 
 import { registerSystemHandlers } from '../../src/app/ipc/system.js';
@@ -22,6 +22,7 @@ import {
   resetIpcListeners,
   resetOpenedExternal,
   resetSentMessages,
+  shell,
 } from '../electron-stub.js';
 
 function updater(version: string | null = null) {
@@ -46,7 +47,7 @@ describe('the system IPC surface', () => {
   });
 
   it('quits through the shared path instead of exiting by itself', async () => {
-    await expect(invokeIpc('request-shutdown')).resolves.toBe(true);
+    await expect(invokeIpc('request-shutdown')).resolves.toBeUndefined();
 
     // `app.quit()` fires `before-quit`, which is what runs the exit sequence.
     expect(app.quit).toHaveBeenCalledTimes(1);
@@ -74,9 +75,14 @@ describe('the system IPC surface', () => {
   });
 
   it('refreshes the protocol through the same pipeline the script uses', async () => {
-    await expect(invokeIpc('update-liqi')).resolves.toBe(true);
+    await expect(invokeIpc('update-liqi')).resolves.toBeUndefined();
 
     expect(updateMajsoulProtocol).toHaveBeenCalledTimes(1);
+  });
+
+  it('still reports a failed protocol update to the renderer', async () => {
+    vi.mocked(updateMajsoulProtocol).mockRejectedValueOnce(new Error('download failed'));
+    await expect(invokeIpc('update-liqi')).rejects.toThrow('download failed');
   });
 
   describe('opening a link', () => {
@@ -108,6 +114,20 @@ describe('the system IPC surface', () => {
       await expect(invokeIpc('open-external', { id: 1 }, 'not a url')).resolves.toBe(false);
 
       expect(openedExternal).toEqual([]);
+    });
+
+    it('refuses non-strings that the URL parser would coerce to an address', async () => {
+      await expect(invokeIpc('open-external', { id: 1 }, ['https://example.test'])).resolves.toBe(
+        false,
+      );
+      expect(openedExternal).toEqual([]);
+    });
+
+    it('returns false if the system browser refuses the URL', async () => {
+      vi.spyOn(shell, 'openExternal').mockRejectedValueOnce(new Error('browser unavailable'));
+      await expect(invokeIpc('open-external', { id: 1 }, 'https://example.test')).resolves.toBe(
+        false,
+      );
     });
   });
 });

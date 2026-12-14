@@ -1,4 +1,4 @@
-import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useState } from 'react';
 
 import { toggleHud } from '@/api/desktop';
 import { onHudVisibilityChanged } from '@/api/events';
@@ -6,6 +6,10 @@ import { GameContext } from '@/contexts/GameContext';
 import { useEngineConnection } from '@/hooks/useEngineConnection';
 import { useEngineToasts } from '@/hooks/useEngineToasts';
 import { isHudWindow } from '@/lib/routing';
+
+function setHudVisible(visible: boolean) {
+  void toggleHud(visible).catch((error: unknown) => console.error('Failed to toggle HUD:', error));
+}
 
 export function GameProvider({ children }: { children: ReactNode }) {
   const { data, status } = useEngineConnection();
@@ -16,14 +20,9 @@ export function GameProvider({ children }: { children: ReactNode }) {
   // what the main process reports rather than only the dashboard's click.
   useEffect(() => onHudVisibilityChanged(setIsHudActive), []);
 
-  const setHudVisible = useCallback((visible: boolean) => {
-    void toggleHud(visible);
-    setIsHudActive(visible);
-  }, []);
-
   const value = useMemo(
     () => ({ data, status, isHudActive, setHudVisible }),
-    [data, status, isHudActive, setHudVisible],
+    [data, status, isHudActive],
   );
 
   return <GameContext value={value}>{children}</GameContext>;

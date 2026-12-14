@@ -109,7 +109,7 @@ describe.skipIf(!hasEngine)('the same round through the engine', () => {
   });
 
   it('answers without rejecting an event', () => {
-    const notices = messagesOn<{ notice: { kind: string } | null }>('engine:status')
+    const notices = messagesOn('engine:status')
       .map((status) => status.notice?.kind)
       .filter(Boolean);
 

@@ -56,16 +56,3 @@ export interface PurchaseStatus extends CheckoutSummary {
   stored: boolean;
   message?: string;
 }
-
-export interface OnlineReplies {
-  'online:key-info': KeyInfo;
-  'online:set-key': KeyStatus;
-  'online:clear-key': KeyInfo;
-  'online:key-status': KeyStatus;
-  'online:models': RemoteModel[];
-  'online:health': ServerHealth;
-  'online:redeem': RedeemOutcome;
-  'online:start-purchase': CheckoutLink;
-  'online:pending-purchase': { product: string } | null;
-  'online:poll-purchase': PurchaseStatus;
-}

@@ -113,6 +113,25 @@ describe('the engine connection', () => {
     expect(session.data).toEqual(rows);
   });
 
+  it('ignores a malformed snapshot and still accepts live updates', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const session = connect();
+    await session.read({ ...live, model: 'unknown' });
+    expect(error).toHaveBeenCalledOnce();
+    expect(session.seen).toEqual([]);
+    session.broadcast(live);
+    expect(session.seen).toEqual([live]);
+  });
+
+  it('does not let a malformed broadcast suppress the pending snapshot', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const session = connect();
+    session.broadcast({ ...live, notice: { kind: 'syncing' } });
+    await session.read();
+    expect(error).toHaveBeenCalledOnce();
+    expect(session.seen).toEqual([idle]);
+  });
+
   it('stops both subscriptions and ignores the pending snapshot after cleanup', async () => {
     const session = connect();
     session.close();

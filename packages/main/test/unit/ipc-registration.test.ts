@@ -1,12 +1,3 @@
-/**
- * The renderer reaches the main process only through channel names written as
- * string literals in `packages/frontend/src/api`. Nothing type-checks that
- * coupling: a renamed channel compiles on both sides and fails at runtime with
- * "No handler registered", and a channel no renderer calls is dead weight the
- * main process still carries.
- *
- * So this reads the renderer's own source and requires the two sets to be equal.
- */
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -24,10 +15,6 @@ import { useTempProjectRootForFile } from '../project-root.js';
 const repoRoot = fileURLToPath(new URL('../../../../', import.meta.url));
 const API_DIR = join(repoRoot, 'packages', 'frontend', 'src', 'api');
 
-/**
- * Every channel the renderer invokes: the first string literal after each
- * `invoke`, which is how all of `api/*.ts` spells it.
- */
 function rendererChannels(): string[] {
   const channels = new Set<string>();
 
@@ -35,10 +22,8 @@ function rendererChannels(): string[] {
     if (!file.endsWith('.ts')) continue;
     const source = readFileSync(join(API_DIR, file), 'utf8');
 
-    for (const match of source.matchAll(/\binvoke\b/g)) {
-      const call = source.slice(match.index, match.index + 300);
-      const literal = call.match(/['"]([a-zA-Z][\w:-]*)['"]/);
-      if (literal?.[1]) channels.add(literal[1]);
+    for (const match of source.matchAll(/\binvoke\(\s*['"]([^'"]+)['"]/g)) {
+      channels.add(match[1]!);
     }
   }
 
@@ -53,7 +38,7 @@ describe('the IPC channel surface', () => {
     registerIpcHandlers(
       {
         syncGameWindowProxy: async () => {},
-        toggleHudWindow: async () => {},
+        toggleHudWindow: async () => true,
       } as unknown as WindowManager,
       { refreshInferenceSource: () => {} } as unknown as EngineService,
       { start: async () => {}, stop: async () => {} } as unknown as MitmProxyManager,
@@ -62,23 +47,10 @@ describe('the IPC channel surface', () => {
     return handledChannels().sort();
   }
 
-  it('reads the channels it thinks it does', () => {
-    // Guards the parser: a broken regex would make the comparison below pass
-    // by comparing two empty lists.
-    expect(rendererChannels()).toContain('settings:get');
-    expect(rendererChannels().length).toBeGreaterThan(20);
-  });
-
-  it('answers every channel the renderer invokes', () => {
-    const missing = rendererChannels().filter((channel) => !registered().includes(channel));
-
-    expect(missing).toEqual([]);
-  });
-
-  it('registers nothing the renderer cannot reach', () => {
+  it('registers exactly the requests the renderer invokes', () => {
     const invoked = rendererChannels();
-    const unreachable = registered().filter((channel) => !invoked.includes(channel));
-
-    expect(unreachable).toEqual([]);
+    expect(invoked).toContain('settings:get');
+    expect(invoked).toContain('online:redeem');
+    expect(registered()).toEqual(invoked);
   });
 });

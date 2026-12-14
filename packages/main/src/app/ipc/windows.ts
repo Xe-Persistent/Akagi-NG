@@ -1,53 +1,45 @@
-import type { GameLaunchResult, StartGameOptions } from '@akagi-ng/shared/desktop';
-import { BrowserWindow, ipcMain } from 'electron';
+import { BrowserWindow } from 'electron';
 
 import type { MitmProxyManager } from '../../services/capture/mitm-proxy.js';
-import { isSafeWindow } from '../../shared/utils.js';
+import { isHttpUrl, isSafeWindow } from '../../shared/utils.js';
 import type { WindowManager } from '../window-manager.js';
+import { handle } from './handle.js';
 
 /** Window controls and launching the game window. */
 export function registerWindowHandlers(
   windowManager: WindowManager,
   proxy: Pick<MitmProxyManager, 'running'>,
 ) {
-  ipcMain.handle('toggle-hud', (_event, show: boolean) => windowManager.toggleHudWindow(show));
-
-  ipcMain.handle(
-    'start-game',
-    async (_event, options: StartGameOptions): Promise<GameLaunchResult> => {
-      // If the port was already occupied, the listener belongs to another app.
-      if (options.useMitm && !proxy.running) return { ok: false, reason: 'proxy' };
-      return windowManager.createGameWindow(options);
-    },
+  handle(
+    'toggle-hud',
+    (_event, show) => typeof show === 'boolean' && windowManager.toggleHudWindow(show),
   );
 
-  ipcMain.handle('minimize-window', () => {
+  handle('start-game', (_event, options) => {
+    if (!isHttpUrl(options?.url)) return { ok: false, reason: 'url' };
+    // If the port was already occupied, the listener belongs to another app.
+    if (typeof options.useMitm !== 'boolean' || (options.useMitm && !proxy.running)) {
+      return { ok: false, reason: 'proxy' };
+    }
+    return windowManager.createGameWindow(options);
+  });
+
+  handle('minimize-window', () => {
     windowManager.getMainWindow()?.minimize();
-    return true;
   });
 
   // Closing a window means hiding it: the app lives on in the tray.
-  ipcMain.handle('close-window', (event) => {
+  handle('close-window', (event) => {
     const win = BrowserWindow.fromWebContents(event.sender);
-    if (isSafeWindow(win)) {
-      win.close();
-    }
-    return true;
+    if (isSafeWindow(win)) win.close();
   });
 
-  ipcMain.handle('maximize-window', (_event, type?: 'dashboard' | 'game') => {
-    const win = type === 'game' ? windowManager.getGameWindow() : windowManager.getMainWindow();
-    if (win) {
-      if (win.isMaximized()) {
-        win.unmaximize();
-      } else {
-        win.maximize();
-      }
-    }
-    return true;
+  handle('maximize-window', () => {
+    const win = windowManager.getMainWindow();
+    if (!win) return;
+    if (win.isMaximized()) win.unmaximize();
+    else win.maximize();
   });
 
-  ipcMain.handle('is-window-maximized', () => {
-    return windowManager.getMainWindow()?.isMaximized() ?? false;
-  });
+  handle('is-window-maximized', () => windowManager.getMainWindow()?.isMaximized() ?? false);
 }

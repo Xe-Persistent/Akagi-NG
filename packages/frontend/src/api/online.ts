@@ -1,15 +1,14 @@
-import type { IpcResult } from '@akagi-ng/shared/ipc';
-import type { OnlineReplies } from '@akagi-ng/shared/online';
+import type { IpcRequests, OnlineRequests } from '@akagi-ng/shared/ipc';
 
 import { errorMessage } from '@/lib/error';
 
 /** IPC transport failures and service failures follow the same UI path. */
-async function invoke<C extends keyof OnlineReplies>(
+async function invoke<C extends keyof OnlineRequests>(
   channel: C,
-  ...args: unknown[]
-): Promise<IpcResult<OnlineReplies[C]>> {
+  ...args: IpcRequests[C]['args']
+): Promise<IpcRequests[C]['result']> {
   try {
-    return await window.electron.invoke<IpcResult<OnlineReplies[C]>>(channel, ...args);
+    return await window.electron.invoke(channel, ...args);
   } catch (error) {
     return { success: false, error: errorMessage(error) };
   }

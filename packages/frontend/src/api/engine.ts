@@ -1,6 +1,8 @@
-import type { EngineStatus } from '@akagi-ng/shared/engine';
+import { parseEngineStatus } from '@/lib/engine-payload';
 
 /** The engine's current status, for a window that opens mid-session. */
-export function fetchEngineStatus(): Promise<EngineStatus> {
-  return window.electron.invoke<EngineStatus>('engine:status:get');
+export async function fetchEngineStatus() {
+  const status = parseEngineStatus(await window.electron.invoke('engine:status:get'));
+  if (!status) throw new Error('Malformed engine:status:get payload');
+  return status;
 }

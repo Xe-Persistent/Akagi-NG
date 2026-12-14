@@ -7,8 +7,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import type { IpcResult } from '@akagi-ng/shared/ipc';
-import type { Settings, SettingsPatch } from '@akagi-ng/shared/settings';
+import type { SettingsPatch } from '@akagi-ng/shared/settings';
 import log from 'electron-log/main';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -49,7 +48,7 @@ describe('the settings IPC surface', () => {
 
   let deps: ReturnType<typeof services>;
   function update(updates: SettingsPatch) {
-    return invokeIpc<IpcResult<Settings>>('settings:update', { id: 1 }, updates);
+    return invokeIpc('settings:update', { id: 1 }, updates);
   }
 
   beforeEach(() => {
@@ -63,7 +62,7 @@ describe('the settings IPC surface', () => {
   });
 
   it('hands the renderer a snapshot of the current settings', async () => {
-    const settings = await invokeIpc<Record<string, unknown>>('settings:get');
+    const settings = await invokeIpc('settings:get');
 
     expect(settings).toMatchObject({
       log_level: 'info',
@@ -170,7 +169,7 @@ describe('the settings IPC surface', () => {
     const bind = Promise.withResolvers<void>();
     deps.mitm.start.mockReturnValueOnce(bind.promise);
     const first = update({ mitm: { enabled: true } });
-    const read = invokeIpc<Settings>('settings:get');
+    const read = invokeIpc('settings:get');
     const second = update({ locale: 'ja-JP' });
     await vi.waitFor(() => expect(deps.mitm.start).toHaveBeenCalledTimes(1));
     bind.reject(new Error('EADDRINUSE'));
@@ -217,10 +216,23 @@ describe('the settings IPC surface', () => {
     expect(getSettingsManager().getSettings().locale).toBe('zh-CN');
   });
 
+  it('rejects a non-object patch before applying any side effects', async () => {
+    getSettingsManager().updateSettings({ mitm: { enabled: true } });
+    const before = getSettingsManager().getSettings();
+
+    await expect(invokeIpc('settings:update', { id: 1 }, false)).resolves.toMatchObject({
+      success: false,
+      error: expect.stringMatching(/\S/),
+    });
+
+    expect(getSettingsManager().getSettings()).toEqual(before);
+    expect(deps.mitm.start).not.toHaveBeenCalled();
+  });
+
   it('applies the defaults a reset restored', async () => {
     getSettingsManager().updateSettings({ log_level: 'debug', ot: { online: true } });
 
-    const settings = await invokeIpc<Record<string, unknown>>('settings:reset');
+    const settings = await invokeIpc('settings:reset');
 
     expect(settings).toMatchObject({ log_level: 'info', ot: { online: false } });
     expect(log.transports.file.level).toBe('info');

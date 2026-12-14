@@ -7,7 +7,6 @@
  * the boundary: everything between them — the kyoku window, the request, the
  * mapping and the broadcast — is the production path.
  */
-import type { RecommendationData } from '@akagi-ng/shared/engine';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { STANDARD_RULES } from '../../src/protocol/room-rules.js';
@@ -99,8 +98,8 @@ function stubSequence(payloads: unknown[]) {
   return calls;
 }
 
-function published(): RecommendationData | undefined {
-  return messagesOn<RecommendationData>('engine:recommendations').at(-1);
+function published() {
+  return messagesOn('engine:recommendations').at(-1);
 }
 
 describe('the online decision inside the engine', () => {

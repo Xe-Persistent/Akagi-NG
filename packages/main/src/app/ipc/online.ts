@@ -1,5 +1,4 @@
-import type { IpcResult } from '@akagi-ng/shared/ipc';
-import type { OnlineReplies, RedeemOutcome } from '@akagi-ng/shared/online';
+import type { IpcResult, OnlineRequests } from '@akagi-ng/shared/ipc';
 import { ipcMain } from 'electron';
 
 import { createLogger } from '../../logging/index.js';
@@ -16,14 +15,18 @@ import { errorMessage } from '../../shared/errors.js';
 
 const logger = createLogger('IPC');
 
-/** Each channel has one reply shape, including synchronous storage failures. */
-function handle<C extends keyof OnlineReplies>(
+function handleOnline<C extends keyof OnlineRequests>(
   channel: C,
-  run: (...args: unknown[]) => OnlineReplies[C] | Promise<OnlineReplies[C]>,
+  run: (
+    ...args: OnlineRequests[C]['args']
+  ) => OnlineRequests[C]['result'] | Promise<OnlineRequests[C]['result']>,
 ) {
   ipcMain.handle(
     channel,
-    async (_event, ...args: unknown[]): Promise<IpcResult<OnlineReplies[C]>> => {
+    async (
+      _event,
+      ...args: OnlineRequests[C]['args']
+    ): Promise<IpcResult<OnlineRequests[C]['result']>> => {
       try {
         return { success: true, data: await run(...args) };
       } catch (error) {
@@ -68,12 +71,12 @@ export function registerOnlineHandlers(engine: Pick<EngineService, 'refreshInfer
     }
   }
 
-  handle('online:key-info', readKeyInfo);
-  handle('online:key-status', () => accountClient().keyStatus());
-  handle('online:models', () => accountClient().models());
-  handle('online:health', () => InferenceClient.health());
+  handleOnline('online:key-info', readKeyInfo);
+  handleOnline('online:key-status', () => accountClient().keyStatus());
+  handleOnline('online:models', () => accountClient().models());
+  handleOnline('online:health', () => InferenceClient.health());
 
-  handle('online:set-key', (key) =>
+  handleOnline('online:set-key', (key) =>
     changeKey(async () => {
       const apiKey = requireText(key, 'The API key is empty');
       assertCanStoreSecrets();
@@ -84,15 +87,15 @@ export function registerOnlineHandlers(engine: Pick<EngineService, 'refreshInfer
     }),
   );
 
-  handle('online:clear-key', () => {
+  handleOnline('online:clear-key', () => {
     requireIdleKey();
     purchases.clearKey();
     engine.refreshInferenceSource();
     return { configured: false, last4: '' };
   });
 
-  handle('online:redeem', (code, email, renew = false) =>
-    changeKey(async (): Promise<RedeemOutcome> => {
+  handleOnline('online:redeem', (code, email, renew = false) =>
+    changeKey(async () => {
       const redeemCode = requireText(code, 'The code is empty');
       if (typeof renew !== 'boolean') throw new Error('Invalid renewal option');
       const renewKey = renew ? readStoredApiKey() : '';
@@ -121,16 +124,16 @@ export function registerOnlineHandlers(engine: Pick<EngineService, 'refreshInfer
     }),
   );
 
-  handle('online:start-purchase', (product) =>
+  handleOnline('online:start-purchase', (product) =>
     purchases.start(requireText(product, 'Unknown product')),
   );
 
-  handle('online:pending-purchase', () => {
+  handleOnline('online:pending-purchase', () => {
     const product = purchases.pendingProduct;
     return product ? { product } : null;
   });
 
-  handle('online:poll-purchase', async () => {
+  handleOnline('online:poll-purchase', async () => {
     requireIdleKey();
     const status = await purchases.poll();
     if (status.stored) engine.refreshInferenceSource();

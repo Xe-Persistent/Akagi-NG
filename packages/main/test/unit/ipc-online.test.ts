@@ -10,8 +10,8 @@
  */
 import { readFileSync, writeFileSync } from 'node:fs';
 
-import type { IpcResult } from '@akagi-ng/shared/ipc';
-import type { KeyStatus, OnlineReplies } from '@akagi-ng/shared/online';
+import type { OnlineRequests } from '@akagi-ng/shared/ipc';
+import type { KeyStatus } from '@akagi-ng/shared/online';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { registerOnlineHandlers } from '../../src/app/ipc/online.js';
@@ -47,8 +47,8 @@ const KEY_STATUS: KeyStatus = {
   topk: 5,
 };
 
-function invoke<C extends keyof OnlineReplies>(channel: C, ...args: unknown[]) {
-  return invokeIpc<IpcResult<OnlineReplies[C]>>(channel, { id: 1 }, ...args);
+function invoke<C extends keyof OnlineRequests>(channel: C, ...args: unknown[]) {
+  return invokeIpc(channel, { id: 1 }, ...args);
 }
 
 interface Route {

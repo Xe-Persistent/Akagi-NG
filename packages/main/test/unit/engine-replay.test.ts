@@ -65,7 +65,7 @@ describe.skipIf(!hasEngine)('a reconnect replay', () => {
 
     expect(messagesOn('engine:recommendations')).toHaveLength(1);
 
-    const notices = messagesOn<{ notice: { kind: string } | null }>('engine:status')
+    const notices = messagesOn('engine:status')
       .map((status) => status.notice?.kind)
       .filter(Boolean);
     expect(notices).toContain('syncing');

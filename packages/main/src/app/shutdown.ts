@@ -1,17 +1,17 @@
 import type { ExitAnimationTiming } from '@akagi-ng/shared/desktop';
-import { app, type BrowserWindow, ipcMain, type IpcMainEvent } from 'electron';
+import { app, type BrowserWindow } from 'electron';
 
 import { createLogger } from '../logging/index.js';
 import type { MitmProxyManager } from '../services/capture/mitm-proxy.js';
 import type { EngineService } from '../services/engine/engine-service.js';
 import { stopMockStream } from '../services/mock/stream.js';
 import {
-  EXIT_ANIMATION_COMPLETE_CHANNEL,
   EXIT_ANIMATION_FADE_MS,
   EXIT_ANIMATION_HOLD_MS,
   EXIT_ANIMATION_SLACK_MS,
 } from '../shared/constants.js';
 import { isSafeWindow, safeSend } from '../shared/utils.js';
+import { onMessage } from './ipc/handle.js';
 import type { WindowManager } from './window-manager.js';
 
 const logger = createLogger('Shutdown');
@@ -122,16 +122,14 @@ function waitForExitAck(dashboard: BrowserWindow, timeoutMs: number): Promise<bo
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      ipcMain.removeListener(EXIT_ANIMATION_COMPLETE_CHANNEL, onAck);
+      unsubscribe();
       resolve(acknowledged);
     };
 
-    const onAck = (event: IpcMainEvent) => {
-      if (event.sender.id === senderId) finish(true);
-    };
-
     const timer = setTimeout(() => finish(false), timeoutMs);
-    ipcMain.on(EXIT_ANIMATION_COMPLETE_CHANNEL, onAck);
+    const unsubscribe = onMessage('exit-animation-complete', (event) => {
+      if (event.sender.id === senderId) finish(true);
+    });
   });
 }
 

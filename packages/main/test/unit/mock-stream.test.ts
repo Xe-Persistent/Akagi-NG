@@ -3,22 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MOCK_TICK_MS, startMockStream, stopMockStream } from '../../src/services/mock/stream.js';
 import { messagesOn, resetSentMessages } from '../electron-stub.js';
 
-interface Recommendation {
-  action: string;
-  tile?: string;
-  sim_candidates?: { tile: string; confidence: number }[];
-}
-
-interface Status {
-  connection: string;
-  model: string;
-  modelName: string | null;
-  notice: { kind: string } | null;
-}
-
-const recommendations = () =>
-  messagesOn<{ recommendations: Recommendation[] }>('engine:recommendations');
-const statuses = () => messagesOn<Status>('engine:status');
+const recommendations = () => messagesOn('engine:recommendations');
+const statuses = () => messagesOn('engine:status');
 
 /** Lets every queued timer run, one tick at a time, up to `ticks`. */
 function advance(ticks: number) {
@@ -40,6 +26,7 @@ describe('the mock stream', () => {
     startMockStream();
 
     expect(recommendations()).toHaveLength(1);
+    expect(recommendations()[0]).not.toHaveProperty('status');
     expect(statuses().at(-1)).toMatchObject({ connection: 'connected', model: 'ready' });
   });
 

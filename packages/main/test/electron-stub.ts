@@ -15,6 +15,8 @@
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import type { IpcEvents, IpcMessages, IpcRequests } from '@akagi-ng/shared/ipc';
+
 export interface SentMessage {
   channel: string;
   payload: unknown;
@@ -38,8 +40,8 @@ export function resetSentMessages() {
 }
 
 /** The payloads sent on one channel, in order. */
-export function messagesOn<T = unknown>(channel: string): T[] {
-  return sentMessages.filter((m) => m.channel === channel).map((m) => m.payload as T);
+export function messagesOn<C extends keyof IpcEvents>(channel: C): IpcEvents[C][0][] {
+  return sentMessages.filter((m) => m.channel === channel).map((m) => m.payload as IpcEvents[C][0]);
 }
 
 // `getProjectRoot()` reads this when the app is packaged; Node types it as
@@ -478,13 +480,14 @@ export const app = {
 
 export const webContents = { getAllWebContents: () => [] };
 
-type IpcListener = (event: unknown, ...args: unknown[]) => void;
+type IpcListener = (event: unknown, ...args: unknown[]) => unknown;
 
 const ipcListeners = new Map<string, Set<IpcListener>>();
 const ipcHandlers = new Map<string, IpcListener>();
 
 export const ipcMain = {
   handle: (channel: string, handler: IpcListener) => {
+    if (ipcHandlers.has(channel)) throw new Error(`Duplicate handler for ${channel}`);
     ipcHandlers.set(channel, handler);
   },
   removeHandler: (channel: string) => {
@@ -504,7 +507,11 @@ export const ipcMain = {
 };
 
 /** Delivers a main-process event to the listeners registered on `channel`. */
-export function emitIpcMain(channel: string, event: unknown, ...args: unknown[]) {
+export function emitIpcMain<C extends keyof IpcMessages>(
+  channel: C,
+  event: unknown,
+  ...args: IpcMessages[C]
+) {
   for (const listener of ipcListeners.get(channel) ?? []) {
     listener(event, ...args);
   }
@@ -525,14 +532,14 @@ export function handledChannels(): string[] {
  * the caller supplies. Throws when nothing handles the channel, so a missing
  * registration fails the test instead of the app.
  */
-export function invokeIpc<T = unknown>(
-  channel: string,
+export async function invokeIpc<C extends keyof IpcRequests>(
+  channel: C,
   sender: unknown = { id: 1 },
   ...args: unknown[]
-): Promise<T> {
+): Promise<IpcRequests[C]['result']> {
   const handler = ipcHandlers.get(channel);
   if (!handler) throw new Error(`No handler registered for ${channel}`);
-  return Promise.resolve(handler({ sender }, ...args) as T);
+  return (await handler({ sender }, ...args)) as IpcRequests[C]['result'];
 }
 
 /** Clears the listener and handler registries; call it from `beforeEach`. */

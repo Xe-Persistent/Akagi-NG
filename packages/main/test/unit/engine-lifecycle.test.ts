@@ -17,9 +17,7 @@ describe('what the capture layer reports', () => {
       engine.clientConnected();
 
       expect(engineStatus.get().connection).toBe('connected');
-      expect(messagesOn<{ connection: string }>('engine:status').at(-1)?.connection).toBe(
-        'connected',
-      );
+      expect(messagesOn('engine:status').at(-1)?.connection).toBe('connected');
     } finally {
       engine.stop();
     }

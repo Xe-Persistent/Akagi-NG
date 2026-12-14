@@ -19,15 +19,13 @@ interface ManagerStub {
   toggleHudWindow: ReturnType<typeof vi.fn>;
   createGameWindow: ReturnType<typeof vi.fn>;
   getMainWindow: ReturnType<typeof vi.fn>;
-  getGameWindow: ReturnType<typeof vi.fn>;
 }
 
-function manager(dashboard: FakeBrowserWindow | null, game: FakeBrowserWindow | null = null) {
+function manager(dashboard: FakeBrowserWindow | null) {
   const stub: ManagerStub = {
     toggleHudWindow: vi.fn(async () => true),
     createGameWindow: vi.fn(async () => ({ ok: true })),
     getMainWindow: vi.fn(() => dashboard),
-    getGameWindow: vi.fn(() => game),
   };
   return stub as unknown as WindowManager & ManagerStub;
 }
@@ -64,6 +62,39 @@ describe('the window IPC surface', () => {
     await expect(invokeIpc('toggle-hud', { id: 1 }, true)).resolves.toBe(false);
   });
 
+  it('does not treat a string as an enabled HUD switch', async () => {
+    const windowManager = manager(null);
+    registerWindowHandlers(windowManager, { running: true });
+
+    await expect(invokeIpc('toggle-hud', { id: 1 }, 'false')).resolves.toBe(false);
+    expect(windowManager.toggleHudWindow).not.toHaveBeenCalled();
+  });
+
+  it('rejects malformed game requests before opening a window', async () => {
+    const windowManager = manager(null);
+    registerWindowHandlers(windowManager, { running: true });
+
+    for (const options of [
+      null,
+      {},
+      { url: '', useMitm: false },
+      { url: 'file:///game', useMitm: false },
+    ]) {
+      await expect(invokeIpc('start-game', { id: 1 }, options)).resolves.toEqual({
+        ok: false,
+        reason: 'url',
+      });
+    }
+    const url = 'https://game.test';
+    for (const options of [{ url }, { url, useMitm: 'false' }]) {
+      await expect(invokeIpc('start-game', { id: 1 }, options)).resolves.toEqual({
+        ok: false,
+        reason: 'proxy',
+      });
+    }
+    expect(windowManager.createGameWindow).not.toHaveBeenCalled();
+  });
+
   it('does not route the game to another listener after a failed proxy bind', async () => {
     const windowManager = manager(null);
     registerWindowHandlers(windowManager, { running: false });
@@ -83,7 +114,9 @@ describe('the window IPC surface', () => {
     windowManager.createGameWindow.mockResolvedValue({ ok: false, reason: 'url' });
     registerWindowHandlers(windowManager, { running: true });
 
-    await expect(invokeIpc('start-game', { id: 1 }, {})).resolves.toEqual({
+    await expect(
+      invokeIpc('start-game', { id: 1 }, { url: 'https://game.test', useMitm: false }),
+    ).resolves.toEqual({
       ok: false,
       reason: 'url',
     });
@@ -93,7 +126,7 @@ describe('the window IPC surface', () => {
     const dashboard = new BrowserWindow();
     registerWindowHandlers(manager(dashboard), { running: true });
 
-    await expect(invokeIpc('minimize-window')).resolves.toBe(true);
+    await expect(invokeIpc('minimize-window')).resolves.toBeUndefined();
 
     expect(dashboard.isMinimized()).toBe(true);
   });
@@ -101,14 +134,14 @@ describe('the window IPC surface', () => {
   it('answers the same way when there is no dashboard to minimize', async () => {
     registerWindowHandlers(manager(null), { running: true });
 
-    await expect(invokeIpc('minimize-window')).resolves.toBe(true);
+    await expect(invokeIpc('minimize-window')).resolves.toBeUndefined();
   });
 
   it('closes the window that asked', async () => {
     const dashboard = new BrowserWindow();
     registerWindowHandlers(manager(dashboard), { running: true });
 
-    await expect(invokeIpc('close-window', dashboard.webContents)).resolves.toBe(true);
+    await expect(invokeIpc('close-window', dashboard.webContents)).resolves.toBeUndefined();
 
     expect(dashboard.isDestroyed()).toBe(true);
   });
@@ -118,7 +151,7 @@ describe('the window IPC surface', () => {
     dashboard.destroyed = true;
     registerWindowHandlers(manager(dashboard), { running: true });
 
-    await expect(invokeIpc('close-window', dashboard.webContents)).resolves.toBe(true);
+    await expect(invokeIpc('close-window', dashboard.webContents)).resolves.toBeUndefined();
 
     expect(dashboard.callsTo('close')).toEqual([]);
   });
@@ -126,29 +159,23 @@ describe('the window IPC surface', () => {
   it('ignores a sender that belongs to no window', async () => {
     registerWindowHandlers(manager(null), { running: true });
 
-    await expect(invokeIpc('close-window', { id: 99 })).resolves.toBe(true);
+    await expect(invokeIpc('close-window', { id: 99 })).resolves.toBeUndefined();
   });
 
   it('toggles the dashboard between maximized and not', async () => {
     const dashboard = new BrowserWindow();
     registerWindowHandlers(manager(dashboard), { running: true });
 
-    await invokeIpc('maximize-window');
+    await expect(invokeIpc('maximize-window')).resolves.toBeUndefined();
     expect(dashboard.isMaximized()).toBe(true);
 
     await invokeIpc('maximize-window');
     expect(dashboard.isMaximized()).toBe(false);
   });
 
-  it('targets the game window when the renderer names it', async () => {
-    const dashboard = new BrowserWindow({ dashboard: true });
-    const game = new BrowserWindow({ game: true });
-    registerWindowHandlers(manager(dashboard, game), { running: true });
-
-    await invokeIpc('maximize-window', { id: 1 }, 'game');
-
-    expect(game.isMaximized()).toBe(true);
-    expect(dashboard.isMaximized()).toBe(false);
+  it('ignores a maximize request when the dashboard is gone', async () => {
+    registerWindowHandlers(manager(null), { running: true });
+    await expect(invokeIpc('maximize-window')).resolves.toBeUndefined();
   });
 
   it('reports the dashboard state, and "not maximized" when there is none', async () => {

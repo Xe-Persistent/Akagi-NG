@@ -803,6 +803,46 @@ mod tests {
 
     // ---------- xuezhan: a win that does not end the hand ----------
 
+    #[test]
+    fn ronned_declaration_only_forces_tsumogiri_if_accepted() {
+        let mut eng = crate::defaults::engine(4, 0).expect("bundled 4p weights");
+        let hand = r#"["1m","2m","3m","4m","5m","6m","1p","2p","3p","4s","5s","6s","E"]"#;
+        let hidden = r#"["?","?","?","?","?","?","?","?","?","?","?","?","?"]"#;
+        for accepted in [false, true] {
+            eng.feed(ev(r#"{"type":"start_game","names":["a","b","c","d"]}"#));
+            eng.feed(ev(&format!(
+                r#"{{"type":"start_kyoku","bakaze":"E","dora_marker":"2m","kyoku":1,"honba":0,
+                "kyotaku":0,"oya":0,"scores":[25000,25000,25000,25000],
+                "tehais":[{hand},{hidden},{hidden},{hidden}]}}"#
+            )));
+            eng.feed(ev(r#"{"type":"tsumo","actor":0,"pai":"9p"}"#));
+            eng.feed(ev(r#"{"type":"reach","actor":0}"#));
+            eng.feed(ev(
+                r#"{"type":"dahai","actor":0,"pai":"9p","tsumogiri":true}"#,
+            ));
+            if accepted {
+                eng.feed(ev(r#"{"type":"reach_accepted","actor":0}"#));
+            }
+            eng.feed(ev(r#"{"type":"hora","actor":1,"target":0,"pai":"9p"}"#));
+            eng.feed(ev(r#"{"type":"tsumo","actor":0,"pai":"9s"}"#));
+            let decision = eng.decide().unwrap().expect("discard decision");
+            assert_eq!(decision.forced, accepted);
+            if accepted {
+                assert!(
+                    matches!(decision.action, BotAction::Dahai { ref pai, tsumogiri: true } if pai == "9s")
+                );
+            } else {
+                assert!(decision.candidates.iter().any(|(a, _)| matches!(
+                    a,
+                    BotAction::Dahai {
+                        tsumogiri: false,
+                        ..
+                    }
+                )));
+            }
+        }
+    }
+
     /// A blood battle settles up to three wins inside one hand and plays on
     /// after the first two. riichienv ends the hand on every `hora`, so the
     /// engine has to undo that when the hand keeps going — otherwise it goes

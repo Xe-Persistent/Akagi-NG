@@ -25,4 +25,8 @@ describe('reading the room rules', () => {
     expect(roomRulesFrom(config({}), 3).is3p).toBe(true);
     expect(roomRulesFrom(config({}), 4).is3p).toBe(false);
   });
+
+  it('recognizes a blood-battle room', () => {
+    expect(roomRulesFrom(config({ xuezhandaodi: 1 }), 4).riichiSurvivesRon).toBe(true);
+  });
 });

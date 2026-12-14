@@ -159,7 +159,7 @@ export class MajsoulBridge extends BaseBridge {
     }
     if (name === 'ActionMJStart') return [];
 
-    if (previous?.kind === 'riichi' && this.acceptsRiichi(action)) {
+    if (previous?.kind === 'riichi' && this.acceptsRiichi(action, previous.seat)) {
       events.push(this.makeReachAccepted(previous.seat));
     }
 
@@ -222,9 +222,24 @@ export class MajsoulBridge extends BaseBridge {
     return events;
   }
 
-  private acceptsRiichi(action: TableAction): boolean {
-    if (action.name === 'ActionLiuJu') return action.data.type !== LIUJU_THREE_RONS;
-    return !('hules' in action.data) || !action.data.hules.some((win) => !win.zimo);
+  private acceptsRiichi(action: TableAction, declarer: number): boolean {
+    if (action.name === 'ActionLiuJu') {
+      if (action.data.type !== LIUJU_THREE_RONS) return true;
+      const { liqi } = action.data;
+      return this.rules.riichiSurvivesRon && liqi?.seat === declarer && !liqi.failed;
+    }
+    if (!('hules' in action.data) || !action.data.hules.some((win) => !win.zimo)) return true;
+    if (!this.rules.riichiSurvivesRon) return false;
+
+    if (action.name === 'ActionHuleXueZhanMid' && action.data.liqi) {
+      const { seat, failed } = action.data.liqi;
+      return seat === declarer && !failed;
+    }
+
+    // A balance of 0..999 can already include the deposit. Keeping the riichi
+    // avoids recommending an illegal discard when the server omits liqi.
+    const balance = action.data.scores[declarer];
+    return balance !== undefined && balance >= 0;
   }
 
   private wins(

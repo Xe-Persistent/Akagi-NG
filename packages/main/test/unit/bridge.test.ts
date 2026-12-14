@@ -199,6 +199,7 @@ describe('MajsoulBridge', () => {
       // up front instead of inferring it from what a later frame contains.
       expect(answer.session?.rules).toMatchObject({
         is3p: false,
+        riichiSurvivesRon: true,
       });
       expect(bridge.parse(Buffer.from([42, 0, 0, 0])).session).toBeUndefined();
     });

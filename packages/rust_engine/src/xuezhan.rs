@@ -1,5 +1,8 @@
 //! Keep a blood battle running after a mid-hand win.
 //!
+//! riichienv-core settles scores on each MJAI win and ends the hand. A blood
+//! battle continues until the table sends a round boundary, so only the
+//! completion flag and a voided riichi declaration need adjustments here.
 
 use riichienv_core::replay::MjaiEvent;
 use riichienv_core::state::GameState;
@@ -17,9 +20,24 @@ fn ends_round(ev: &MjaiEvent) -> bool {
     )
 }
 
+/// Clear the terminal flag when play resumes after a settlement. A ron on a
+/// declaration also voids its riichi markers unless the table accepted it.
 pub(crate) fn before_event(state: &mut GameState, after_hora: bool, event: &MjaiEvent) {
     if after_hora && !ends_round(event) {
         state.is_done = false;
+    }
+    match event {
+        MjaiEvent::Dahai { actor, .. } if state.players[*actor].riichi_stage => {
+            state.riichi_pending_acceptance = Some(*actor as u8);
+        }
+        MjaiEvent::Dora { .. } => {}
+        MjaiEvent::Hora { actor, target, .. } => {
+            if state.riichi_pending_acceptance.take() == Some(*target as u8) && actor != target {
+                state.players[*target].riichi_declared = false;
+                state.riichi_sutehais[*target] = None;
+            }
+        }
+        _ => state.riichi_pending_acceptance = None,
     }
 }
 

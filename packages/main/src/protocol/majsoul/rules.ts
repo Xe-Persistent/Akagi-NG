@@ -15,5 +15,6 @@ export function roomRulesFrom(config: MajsoulGameConfig | null, seatCount: numbe
   return {
     canRobClosedKan: rule?.disableAngangGuoshi !== 1,
     is3p: seatCount === MAHJONG.SEATS_3P,
+    riichiSurvivesRon: rule?.xuezhandaodi === 1,
   };
 }

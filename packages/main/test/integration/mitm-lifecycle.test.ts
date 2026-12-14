@@ -25,7 +25,7 @@ it('rolls back a busy port and starts on the same port once it is free', async (
     const address = busy.address();
     if (!address || typeof address === 'string') throw new Error('Missing TCP listener');
     const mitm = { enabled: true, port: address.port };
-    registerSettingsHandlers(proxy, new WindowManager(engine), engine);
+    registerSettingsHandlers(new WindowManager(engine), { mitm: proxy, engine });
     const enable = () => invokeIpc('settings:update', { id: 1 }, { mitm });
 
     expect(await enable()).toMatchObject({
@@ -40,6 +40,8 @@ it('rolls back a busy port and starts on the same port once it is free', async (
     expect(proxy.running).toBe(true);
     await invokeIpc('settings:reset');
     expect(proxy.running).toBe(false);
+    expect(await enable()).toMatchObject({ success: true, data: { mitm } });
+    expect(proxy.running).toBe(true);
   } finally {
     if (busy.listening) busy.close();
     resetIpcListeners();

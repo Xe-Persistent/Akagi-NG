@@ -3,14 +3,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ShutdownCoordinator } from '../../src/app/shutdown.js';
 import type { WindowManager } from '../../src/app/window-manager.js';
-import type { MitmProxyManager } from '../../src/services/capture/mitm-proxy.js';
-import type { EngineService } from '../../src/services/engine/engine-service.js';
+import { MOCK_TICK_MS, startMockStream } from '../../src/services/mock/stream.js';
 import {
   EXIT_ANIMATION_FADE_MS,
   EXIT_ANIMATION_HOLD_MS,
   EXIT_ANIMATION_SLACK_MS,
 } from '../../src/shared/constants.js';
-import { app, emitIpcMain, resetIpcListeners } from '../electron-stub.js';
+import {
+  app,
+  emitIpcMain,
+  messagesOn,
+  resetIpcListeners,
+  resetSentMessages,
+} from '../electron-stub.js';
 
 interface WindowHarness {
   window: BrowserWindow;
@@ -63,8 +68,8 @@ function createWindowManager(
 
 function createServices() {
   return {
-    engine: { stop: vi.fn() } as unknown as EngineService,
-    mitm: { stop: vi.fn().mockResolvedValue(undefined) } as unknown as MitmProxyManager,
+    engine: { stop: vi.fn() },
+    mitm: { stop: vi.fn(async () => {}) },
   };
 }
 
@@ -82,12 +87,8 @@ describe('ShutdownCoordinator', () => {
 
   it('sends the timing, waits for the acknowledgement and quits once', async () => {
     const dashboard = createWindow();
-    const { engine, mitm } = createServices();
-    const coordinator = new ShutdownCoordinator(
-      createWindowManager(dashboard.window),
-      engine,
-      mitm,
-    );
+    const capture = createServices();
+    const coordinator = new ShutdownCoordinator(createWindowManager(dashboard.window), capture);
 
     const shutdown = coordinator.begin();
 
@@ -106,17 +107,13 @@ describe('ShutdownCoordinator', () => {
     await shutdown;
 
     expect(app.quit).toHaveBeenCalledTimes(1);
-    expect(engine.stop).toHaveBeenCalledTimes(1);
+    expect(capture.engine.stop).toHaveBeenCalledTimes(1);
   });
 
   it('joins a second quit instead of animating twice', async () => {
     const dashboard = createWindow();
-    const { engine, mitm } = createServices();
-    const coordinator = new ShutdownCoordinator(
-      createWindowManager(dashboard.window),
-      engine,
-      mitm,
-    );
+    const capture = createServices();
+    const coordinator = new ShutdownCoordinator(createWindowManager(dashboard.window), capture);
 
     const first = coordinator.begin();
     const second = coordinator.begin();
@@ -125,27 +122,33 @@ describe('ShutdownCoordinator', () => {
     await Promise.all([first, second]);
 
     expect(dashboard.sent).toHaveLength(1);
-    expect(engine.stop).toHaveBeenCalledTimes(1);
+    expect(capture.engine.stop).toHaveBeenCalledTimes(1);
     expect(app.quit).toHaveBeenCalledTimes(1);
   });
 
+  it('stops the mock stream when there is no live capture', async () => {
+    resetSentMessages();
+    startMockStream();
+    const coordinator = new ShutdownCoordinator(createWindowManager(null));
+    await Promise.all([coordinator.begin(), coordinator.begin()]);
+    await vi.advanceTimersByTimeAsync(MOCK_TICK_MS);
+    expect(messagesOn('engine:recommendations')).toHaveLength(1);
+    expect(app.quit).toHaveBeenCalledOnce();
+  });
+
   it('stops the engine even when the proxy refuses to stop', async () => {
-    const { engine, mitm } = createServices();
-    vi.mocked(mitm.stop).mockRejectedValueOnce(new Error('stop failed'));
-    const coordinator = new ShutdownCoordinator(createWindowManager(null), engine, mitm);
+    const capture = createServices();
+    capture.mitm.stop.mockRejectedValueOnce(new Error('stop failed'));
+    const coordinator = new ShutdownCoordinator(createWindowManager(null), capture);
     await coordinator.begin();
-    expect(engine.stop).toHaveBeenCalledTimes(1);
+    expect(capture.engine.stop).toHaveBeenCalledTimes(1);
     expect(app.quit).toHaveBeenCalledTimes(1);
   });
 
   it('quits when the renderer never acknowledges', async () => {
     const dashboard = createWindow();
-    const { engine, mitm } = createServices();
-    const coordinator = new ShutdownCoordinator(
-      createWindowManager(dashboard.window),
-      engine,
-      mitm,
-    );
+    const capture = createServices();
+    const coordinator = new ShutdownCoordinator(createWindowManager(dashboard.window), capture);
 
     const shutdown = coordinator.begin();
     await vi.advanceTimersByTimeAsync(
@@ -158,12 +161,8 @@ describe('ShutdownCoordinator', () => {
 
   it('skips the animation when the dashboard is hidden', async () => {
     const dashboard = createWindow({ visible: false });
-    const { engine, mitm } = createServices();
-    const coordinator = new ShutdownCoordinator(
-      createWindowManager(dashboard.window),
-      engine,
-      mitm,
-    );
+    const capture = createServices();
+    const coordinator = new ShutdownCoordinator(createWindowManager(dashboard.window), capture);
 
     await coordinator.begin();
 
@@ -175,11 +174,10 @@ describe('ShutdownCoordinator', () => {
     const dashboard = createWindow();
     const game = createWindow({ id: 2 });
     const hud = createWindow({ id: 3 });
-    const { engine, mitm } = createServices();
+    const capture = createServices();
     const coordinator = new ShutdownCoordinator(
       createWindowManager(dashboard.window, { game: game.window, hud: hud.window }),
-      engine,
-      mitm,
+      capture,
     );
 
     const shutdown = coordinator.begin();

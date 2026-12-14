@@ -1,4 +1,8 @@
-import type { GameLaunchFailure, GameLaunchResult } from '@akagi-ng/shared/desktop';
+import type {
+  GameLaunchFailure,
+  GameLaunchResult,
+  StartGameOptions,
+} from '@akagi-ng/shared/desktop';
 import { BrowserWindow, nativeTheme } from 'electron';
 
 import { createLogger } from '../../logging/index.js';
@@ -12,7 +16,7 @@ import {
 import type { EngineService } from '../../services/engine/engine-service.js';
 import { GAME_WINDOW_HEIGHT, GAME_WINDOW_WIDTH } from '../../shared/constants.js';
 import { isSafeWindow } from '../../shared/utils.js';
-import { classifyLoadFailure, type GameWindowOptions } from './game-launch.js';
+import { classifyLoadFailure } from './game-launch.js';
 
 const logger = createLogger('GameWindow');
 
@@ -22,23 +26,18 @@ export class GameWindow {
   private opening: Promise<GameLaunchResult> | null = null;
   private gameHandler: GameHandler | null = null;
 
-  constructor(private readonly engine: EngineService) {}
+  constructor(private readonly engine?: EngineService) {}
 
   public get(): BrowserWindow | null {
     return isSafeWindow(this.window) ? this.window : null;
   }
 
-  public async open({ url, useMitm }: GameWindowOptions): Promise<GameLaunchResult> {
+  public async open({ url, useMitm }: StartGameOptions): Promise<GameLaunchResult> {
     const existing = this.get();
     if (existing) {
       if (this.opening) return this.opening;
       existing.focus();
       return { ok: true };
-    }
-
-    if (!url) {
-      logger.warn('No URL provided for the game window.');
-      return { ok: false, reason: 'url' };
     }
 
     const window = new BrowserWindow({
@@ -64,7 +63,7 @@ export class GameWindow {
       this.gameHandler = null;
     });
 
-    this.opening = this.initialize(window, url, useMitm ?? false);
+    this.opening = this.initialize(window, url, useMitm);
     try {
       return await this.opening;
     } finally {
@@ -122,7 +121,7 @@ export class GameWindow {
     if (useMitm) {
       this.gameHandler?.detach();
       this.gameHandler = null;
-    } else if (!this.gameHandler) {
+    } else if (this.engine && !this.gameHandler) {
       const handler = new GameHandler(window.webContents, this.engine);
       handler.attach();
       this.gameHandler = handler;

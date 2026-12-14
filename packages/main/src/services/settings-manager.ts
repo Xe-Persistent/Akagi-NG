@@ -1,9 +1,10 @@
 import { existsSync, readFileSync, renameSync } from 'node:fs';
 import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 
 import { MAJSOUL_SERVERS } from '@akagi-ng/shared/platforms';
-import type { Settings, SettingsPatch } from '@akagi-ng/shared/settings';
+import { mergeSettings, type Settings, type SettingsPatch } from '@akagi-ng/shared/settings';
 import { app } from 'electron';
 import type { Schema } from 'electron-store';
 import Store from 'electron-store';
@@ -31,6 +32,32 @@ function readSchema(defaults: Settings): Schema<Settings> {
 }
 
 class InvalidSettingsFile extends Error {}
+
+function writableFields(input: unknown, schema: Record<string, unknown>): Record<string, unknown> {
+  if (!isRecord(input)) throw new Error('Invalid settings patch');
+  const patch: Record<string, unknown> = {};
+  for (const [key, field] of Object.entries(schema)) {
+    if (!Object.hasOwn(input, key) || !isRecord(field) || field.readOnly) continue;
+    const value = input[key];
+    if (isRecord(field.properties)) {
+      const section = writableFields(value, field.properties);
+      if (Object.keys(section).length) patch[key] = section;
+    } else {
+      const type = field.type === 'integer' ? 'number' : field.type;
+      if (typeof value !== type) throw new Error(`Invalid setting: ${key}`);
+      patch[key] = value;
+    }
+  }
+  return patch;
+}
+
+function withDerivedSettings(settings: Settings): Settings {
+  return {
+    ...settings,
+    game_url: getGameUrl(settings.majsoul_server),
+    ot: { ...settings.ot, server: DEFAULT_BASE_URL },
+  };
+}
 
 // Conf would silently treat a non-object JSON document as an empty store.
 function parseSettings(text: string): Settings {
@@ -80,16 +107,17 @@ function getDefaultSettings(): Settings {
 
 export class SettingsManager {
   private readonly store: Store<Settings>;
+  private readonly schema: Schema<Settings>;
 
   constructor() {
     const cwd = join(getProjectRoot(), 'config');
     const defaults = getDefaultSettings();
-    const schema = readSchema(defaults);
+    this.schema = readSchema(defaults);
     const open = () =>
       new Store<Settings>({
         cwd,
         defaults,
-        schema,
+        schema: this.schema,
         name: 'settings',
         deserialize: parseSettings,
       });
@@ -122,36 +150,21 @@ export class SettingsManager {
 
   /** A snapshot, so a caller cannot mutate the store through the returned object. */
   public getSettings(): Settings {
-    return structuredClone(this.store.store);
+    return withDerivedSettings(structuredClone(this.store.store));
   }
 
-  public updateSettings(updates: SettingsPatch) {
-    const current = this.store.store;
-    const newSettings: Settings = {
-      ...current,
-      ...updates,
-      // The nested objects are merged so a patch that only carries one field
-      // cannot wipe the rest of that section.
-      mitm: { ...current.mitm, ...updates.mitm },
-      model_config: { ...current.model_config, ...updates.model_config },
-      ot: {
-        ...current.ot,
-        ...updates.ot,
-        // The endpoint is fixed, and the timeout must stay inside the budget
-        // the UI advertises regardless of what a caller sends.
-        server: DEFAULT_BASE_URL,
-        react_timeout_ms: clampReactTimeout(
-          updates.ot?.react_timeout_ms ?? current.ot.react_timeout_ms,
-        ),
-      },
-    };
+  public parsePatch(input: unknown): SettingsPatch {
+    return writableFields(input, this.schema);
+  }
 
-    if (updates.majsoul_server) {
-      newSettings.game_url = getGameUrl(newSettings.majsoul_server);
-    }
-
-    this.store.store = newSettings;
+  public updateSettings(updates: SettingsPatch): Settings {
+    const current = this.getSettings();
+    const next = withDerivedSettings(mergeSettings(current, updates));
+    next.ot.react_timeout_ms = clampReactTimeout(next.ot.react_timeout_ms);
+    if (isDeepStrictEqual(current, next)) return current;
+    this.store.store = next;
     logger.info('Settings updated and saved to disk.');
+    return next;
   }
 
   /** Roll back a failed runtime change without reapplying patch transformations. */

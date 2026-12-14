@@ -18,7 +18,7 @@ interface MockStatus extends Pick<EngineStatus, 'connection' | 'model'> {
 type RankedRecommendation = Recommendation & { confidence: number };
 
 /** One tick of the mock stream: what the HUD shows and what the engine reports. */
-export interface MockFrame extends RecommendationData {
+interface MockFrame extends RecommendationData {
   recommendations: RankedRecommendation[];
   status: MockStatus;
 }

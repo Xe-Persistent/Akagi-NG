@@ -1,4 +1,4 @@
-import type { Settings } from '@akagi-ng/shared/settings';
+import type { Settings, SettingsPatch } from '@akagi-ng/shared/settings';
 import { BrowserWindow, type WebContents } from 'electron';
 
 import { createLogger, setLogLevel } from '../../logging/index.js';
@@ -6,17 +6,21 @@ import type { MitmProxyManager } from '../../services/capture/mitm-proxy.js';
 import type { EngineService } from '../../services/engine/engine-service.js';
 import { getSettingsManager } from '../../services/settings-manager.js';
 import { errorMessage } from '../../shared/errors.js';
-import { isRecord, safeSend } from '../../shared/utils.js';
+import { safeSend } from '../../shared/utils.js';
 import type { WindowManager } from '../window-manager.js';
 import { handle } from './handle.js';
 
 const logger = createLogger('IPC');
 
+export interface CaptureControls {
+  mitm: Pick<MitmProxyManager, 'start' | 'stop' | 'running'>;
+  engine: Pick<EngineService, 'refreshInferenceSource'>;
+}
+
 /** Settings reads/writes, plus applying what a change implies. */
 export function registerSettingsHandlers(
-  mitmProxyManager: Pick<MitmProxyManager, 'start' | 'stop' | 'running'>,
   windowManager: Pick<WindowManager, 'syncGameWindowProxy'>,
-  engine: Pick<EngineService, 'refreshInferenceSource'>,
+  capture?: CaptureControls,
 ) {
   const settings = getSettingsManager();
 
@@ -29,25 +33,26 @@ export function registerSettingsHandlers(
     return next;
   }
 
-  async function route(enabled: boolean) {
-    if (enabled) await mitmProxyManager.start();
-    await windowManager.syncGameWindowProxy(enabled);
-  }
+  async function applyCaptureSettings(before: Settings, after: Settings, patch?: SettingsPatch) {
+    if (!capture) return;
+    const { mitm, engine } = capture;
 
-  async function save(sender: WebContents, write: () => Settings) {
-    const before = settings.getSettings();
-    const after = write();
+    async function route(enabled: boolean) {
+      if (enabled) await mitm.start();
+      await windowManager.syncGameWindowProxy(enabled);
+    }
 
     // A bind failure at startup leaves the preference intact. Saving the
     // same port after freeing it must be able to start the proxy again.
-    const wasRunning = mitmProxyManager.running;
+    const wasRunning = mitm.running;
     const routeChanged =
       before.mitm.port !== after.mitm.port || before.mitm.upstream !== after.mitm.upstream;
-    const changeProxy = after.mitm.enabled !== wasRunning || (wasRunning && routeChanged);
+    const changeProxy =
+      (!patch || patch.mitm) && (after.mitm.enabled !== wasRunning || (wasRunning && routeChanged));
     let stopped = false;
     try {
       if (changeProxy) {
-        await mitmProxyManager.stop();
+        await mitm.stop();
         stopped = true;
         await route(after.mitm.enabled);
       }
@@ -56,7 +61,7 @@ export function registerSettingsHandlers(
       settings.restoreSettings(before);
       if (stopped) {
         try {
-          await mitmProxyManager.stop();
+          await mitm.stop();
           await route(wasRunning);
         } catch (rollbackError) {
           throw new Error(
@@ -67,6 +72,12 @@ export function registerSettingsHandlers(
       }
       throw error;
     }
+  }
+
+  async function save(sender: WebContents, patch?: SettingsPatch) {
+    const before = settings.getSettings();
+    const after = patch ? settings.updateSettings(patch) : settings.resetSettings();
+    await applyCaptureSettings(before, after, patch);
 
     if (before.log_level !== after.log_level) setLogLevel(after.log_level);
     if (before.locale !== after.locale) {
@@ -81,14 +92,9 @@ export function registerSettingsHandlers(
   handle('settings:get', () => enqueue(() => settings.getSettings()));
 
   handle('settings:update', async (event, updates) => {
-    if (!isRecord(updates)) return { success: false, error: 'Invalid settings patch' };
     try {
-      const data = await enqueue(() =>
-        save(event.sender, () => {
-          settings.updateSettings(updates);
-          return settings.getSettings();
-        }),
-      );
+      const patch = settings.parsePatch(updates);
+      const data = await enqueue(() => save(event.sender, patch));
       return { success: true, data };
     } catch (error) {
       logger.error('Failed to update settings:', error);
@@ -96,9 +102,7 @@ export function registerSettingsHandlers(
     }
   });
 
-  handle('settings:reset', (event) =>
-    enqueue(() => save(event.sender, () => settings.resetSettings())),
-  );
+  handle('settings:reset', (event) => enqueue(() => save(event.sender)));
 
   handle('settings:get-models', () => settings.getAvailableModels());
 }

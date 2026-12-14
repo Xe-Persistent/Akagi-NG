@@ -58,7 +58,7 @@ describe('the settings IPC surface', () => {
     getSettingsManager().resetSettings();
 
     deps = services();
-    registerSettingsHandlers(deps.mitm, deps.windowManager, deps.engine);
+    registerSettingsHandlers(deps.windowManager, deps);
   });
 
   it('hands the renderer a snapshot of the current settings', async () => {
@@ -124,7 +124,7 @@ describe('the settings IPC surface', () => {
 
   it('restores the exact settings and route after the new port fails to bind', async () => {
     await update({ mitm: { enabled: true, port: 6790 } });
-    getSettingsManager().updateSettings({ game_url: 'https://game.test/' });
+    getSettingsManager().updateSettings({ majsoul_server: 'jp' });
     const before = getSettingsManager().getSettings();
     vi.clearAllMocks();
     deps.mitm.start.mockRejectedValueOnce(new Error('EADDRINUSE'));
@@ -154,6 +154,36 @@ describe('the settings IPC surface', () => {
     getSettingsManager().updateSettings({ mitm: { enabled: true } });
     await update({ mitm: { enabled: true } });
     expect(deps.mitm.running).toBe(true);
+  });
+
+  it('only retries a startup failure on an explicit proxy edit', async () => {
+    getSettingsManager().updateSettings({ mitm: { enabled: true, port: 7900 } });
+    deps.mitm.start.mockRejectedValueOnce(new Error('EADDRINUSE'));
+    expect(await update({ locale: 'ja-JP', mitm: {} })).toMatchObject({
+      success: true,
+      data: { locale: 'ja-JP' },
+    });
+    expect(deps.mitm.stop).not.toHaveBeenCalled();
+    expect(deps.mitm.start).not.toHaveBeenCalled();
+    expect(deps.windowManager.syncGameWindowProxy).not.toHaveBeenCalled();
+    expect(await update({ mitm: { port: 7900 } })).toEqual({
+      success: false,
+      error: 'EADDRINUSE',
+    });
+    expect(getSettingsManager().getSettings().locale).toBe('ja-JP');
+  });
+
+  it('persists and resets settings without a live capture', async () => {
+    resetIpcListeners();
+    registerSettingsHandlers(deps.windowManager);
+    const patch = { mitm: { enabled: true }, ot: { online: true } };
+    expect(await update(patch)).toMatchObject({ success: true, data: patch });
+    expect(await invokeIpc('settings:get')).toMatchObject(patch);
+    expect(await invokeIpc('settings:reset')).toMatchObject({
+      mitm: { enabled: false },
+      ot: { online: false },
+    });
+    expect(deps.windowManager.syncGameWindowProxy).not.toHaveBeenCalled();
   });
 
   it('restores direct capture when applying a new proxy to the window fails', async () => {
@@ -214,6 +244,44 @@ describe('the settings IPC surface', () => {
     expect(result).toMatchObject({ success: false, error: expect.stringMatching(/\S/) });
     // The stored settings are untouched by a rejected write.
     expect(getSettingsManager().getSettings().locale).toBe('zh-CN');
+  });
+
+  it('accepts only writable fields from IPC and returns canonical endpoints', async () => {
+    const result = await invokeIpc(
+      'settings:update',
+      { id: 1 },
+      {
+        majsoul_server: 'en',
+        game_url: 'https://other.example/',
+        injected: true,
+        ot: { server: 'https://other.example/', model_4p: 'four', injected: 'x' },
+      },
+    );
+    const stored = getSettingsManager().getSettings();
+    expect(result).toEqual({ success: true, data: stored });
+    expect(stored).toMatchObject({
+      game_url: 'https://mahjongsoul.game.yo-star.com/',
+      ot: { server: 'https://mjapi.shinkuan.me', model_4p: 'four' },
+    });
+    expect(stored).not.toHaveProperty('injected');
+    expect(stored.ot).not.toHaveProperty('injected');
+    await invokeIpc('settings:update', { id: 1 }, { game_url: 'https://other.example/' });
+    expect(getSettingsManager().getSettings()).toEqual(stored);
+  });
+
+  it.each([
+    { mitm: null },
+    { model_config: [] },
+    { ot: 'invalid' },
+    { ot: { react_timeout_ms: '1200' } },
+    { mitm: { enabled: 1 } },
+  ])('rejects malformed sections without applying a partial edit (%o)', async (patch) => {
+    const before = getSettingsManager().getSettings();
+    const result = await invokeIpc('settings:update', { id: 1 }, { locale: 'ja-JP', ...patch });
+    expect(result.success).toBe(false);
+    expect(getSettingsManager().getSettings()).toEqual(before);
+    expect(messagesOn('locale-changed')).toEqual([]);
+    expect(deps.mitm.start).not.toHaveBeenCalled();
   });
 
   it('rejects a non-object patch before applying any side effects', async () => {

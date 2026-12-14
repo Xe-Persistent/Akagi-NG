@@ -35,8 +35,10 @@ export class ShutdownCoordinator {
 
   constructor(
     private readonly windowManager: WindowManager,
-    private readonly engine: EngineService,
-    private readonly mitmProxy: MitmProxyManager,
+    private readonly capture?: {
+      engine: Pick<EngineService, 'stop'>;
+      mitm: Pick<MitmProxyManager, 'stop'>;
+    },
   ) {}
 
   /** Whether the first quit attempt has already been allowed through. */
@@ -100,13 +102,14 @@ export class ShutdownCoordinator {
   }
 
   private async stopServices(): Promise<void> {
+    if (!this.capture) return stopMockStream();
+
     try {
-      stopMockStream();
-      await this.mitmProxy.stop();
+      await this.capture.mitm.stop();
     } catch (error) {
       logger.error('Error stopping capture:', error);
     } finally {
-      this.engine.stop();
+      this.capture.engine.stop();
     }
   }
 }

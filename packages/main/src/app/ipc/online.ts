@@ -50,7 +50,9 @@ function accountClient() {
   return new InferenceClient({ apiKey });
 }
 
-export function registerOnlineHandlers(engine: Pick<EngineService, 'refreshInferenceSource'>) {
+export function registerOnlineHandlers(
+  engine: Pick<EngineService, 'refreshInferenceSource'> | undefined,
+) {
   const purchases = new PurchaseManager();
   let changingKey = false;
 
@@ -82,7 +84,7 @@ export function registerOnlineHandlers(engine: Pick<EngineService, 'refreshInfer
       assertCanStoreSecrets();
       const status = await new InferenceClient({ apiKey }).keyStatus();
       writeApiKey(apiKey);
-      engine.refreshInferenceSource();
+      engine?.refreshInferenceSource();
       return status;
     }),
   );
@@ -90,7 +92,7 @@ export function registerOnlineHandlers(engine: Pick<EngineService, 'refreshInfer
   handleOnline('online:clear-key', () => {
     requireIdleKey();
     purchases.clearKey();
-    engine.refreshInferenceSource();
+    engine?.refreshInferenceSource();
     return { configured: false, last4: '' };
   });
 
@@ -110,7 +112,7 @@ export function registerOnlineHandlers(engine: Pick<EngineService, 'refreshInfer
       if (!stored) throw new Error('The code was accepted but no key was returned');
       if (result.key) {
         writeApiKey(result.key);
-        engine.refreshInferenceSource();
+        engine?.refreshInferenceSource();
       }
 
       // The code is spent. A failed status check cannot undo the redemption.
@@ -136,7 +138,7 @@ export function registerOnlineHandlers(engine: Pick<EngineService, 'refreshInfer
   handleOnline('online:poll-purchase', async () => {
     requireIdleKey();
     const status = await purchases.poll();
-    if (status.stored) engine.refreshInferenceSource();
+    if (status.stored) engine?.refreshInferenceSource();
     return status;
   });
 }

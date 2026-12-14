@@ -26,8 +26,7 @@ const logger = createLogger('EngineService');
 /**
  * Turns the mjai event stream of a captured game into HUD recommendations: it
  * owns the model runner, knows when the local player has to act, and publishes
- * everything the renderer needs. Under `--mock` it stays out of the way, because
- * `services/mock/stream` owns the HUD for as long as it runs.
+ * everything the renderer needs.
  *
  * The local engine is always in the loop. When online inference is configured it
  * acts as the gate (no call without a real choice) and as the fallback; the
@@ -47,15 +46,9 @@ export class EngineService {
   private queue: Promise<void> = Promise.resolve();
   private connection = new AbortController();
 
-  private isMockMode = false;
   private playerId = -1;
   /** The room being watched; a plain game until the handshake says otherwise. */
   private rules: RoomRules = STANDARD_RULES;
-
-  /** Lets the mock stream own the HUD, used by `npm run dev:mock`. */
-  public setMockMode(enabled: boolean) {
-    this.isMockMode = enabled;
-  }
 
   /** Feed complete frames in order, including the events of a reconnect. */
   public ingest(frame: BridgeOutput): Promise<void> {
@@ -78,7 +71,7 @@ export class EngineService {
     { events, session, historyLength = 0 }: BridgeOutput,
     signal: AbortSignal,
   ): Promise<void> {
-    if (this.isMockMode || signal.aborted) return;
+    if (signal.aborted) return;
     if (session) {
       this.playerId = session.seat;
       this.rules = session.rules;

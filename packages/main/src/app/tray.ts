@@ -2,7 +2,7 @@ import { Menu, nativeImage, Tray } from 'electron';
 
 import { getAssetPath } from '../shared/paths.js';
 
-export interface TrayHandlers {
+interface TrayHandlers {
   /** Tray click: show the dashboard when hidden, hide it when visible. */
   onToggleDashboard: () => void;
   onShowDashboard: () => void;

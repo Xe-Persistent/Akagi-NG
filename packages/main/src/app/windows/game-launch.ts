@@ -1,8 +1,6 @@
-import type { GameLaunchFailure, StartGameOptions } from '@akagi-ng/shared/desktop';
+import type { GameLaunchFailure } from '@akagi-ng/shared/desktop';
 
 import { isRecord } from '../../shared/utils.js';
-
-export type GameWindowOptions = Partial<StartGameOptions>;
 
 /** Proxy failures: the window never reached the game because it had no route. */
 const PROXY_ERROR_CODES = new Set(['ERR_PROXY_CONNECTION_FAILED', 'ERR_TUNNEL_CONNECTION_FAILED']);

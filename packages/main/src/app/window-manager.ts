@@ -1,11 +1,10 @@
-import type { GameLaunchResult } from '@akagi-ng/shared/desktop';
+import type { GameLaunchResult, StartGameOptions } from '@akagi-ng/shared/desktop';
 import type { BrowserWindow, Tray } from 'electron';
 
 import type { EngineService } from '../services/engine/engine-service.js';
 import { safeSend } from '../shared/utils.js';
 import { setupTray } from './tray.js';
 import { DashboardWindow } from './windows/dashboard-window.js';
-import type { GameWindowOptions } from './windows/game-launch.js';
 import { GameWindow } from './windows/game-window.js';
 import { HudWindow } from './windows/hud-window.js';
 
@@ -21,7 +20,7 @@ export class WindowManager {
   private tray: Tray | null = null;
   private isQuitting = false;
 
-  constructor(engine: EngineService) {
+  constructor(engine?: EngineService) {
     const shouldHideOnClose = () => !this.isQuitting;
 
     this.dashboard = new DashboardWindow(shouldHideOnClose);
@@ -71,12 +70,12 @@ export class WindowManager {
     return this.hud.setVisible(show);
   }
 
-  public async createGameWindow(options: GameWindowOptions): Promise<GameLaunchResult> {
+  public createGameWindow(options: StartGameOptions): Promise<GameLaunchResult> {
     return this.game.open(options);
   }
 
   /** Re-points an open game window after the proxy settings changed. */
-  public async syncGameWindowProxy(useMitm: boolean): Promise<void> {
-    await this.game.syncProxy(useMitm);
+  public syncGameWindowProxy(useMitm: boolean): Promise<void> {
+    return this.game.syncProxy(useMitm);
   }
 }

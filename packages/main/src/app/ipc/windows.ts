@@ -8,7 +8,7 @@ import { handle } from './handle.js';
 /** Window controls and launching the game window. */
 export function registerWindowHandlers(
   windowManager: WindowManager,
-  proxy: Pick<MitmProxyManager, 'running'>,
+  proxy?: Pick<MitmProxyManager, 'running'>,
 ) {
   handle(
     'toggle-hud',
@@ -18,7 +18,7 @@ export function registerWindowHandlers(
   handle('start-game', (_event, options) => {
     if (!isHttpUrl(options?.url)) return { ok: false, reason: 'url' };
     // If the port was already occupied, the listener belongs to another app.
-    if (typeof options.useMitm !== 'boolean' || (options.useMitm && !proxy.running)) {
+    if (typeof options.useMitm !== 'boolean' || (options.useMitm && !proxy?.running)) {
       return { ok: false, reason: 'proxy' };
     }
     return windowManager.createGameWindow(options);

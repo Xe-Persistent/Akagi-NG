@@ -1,12 +1,12 @@
 import type { MajsoulServer } from './platforms.js';
 
-export interface MITMConfig {
+interface MITMConfig {
   enabled: boolean;
   port: number;
   upstream: string;
 }
 
-export interface ModelConfig {
+interface ModelConfig {
   model_4p: string;
   model_3p: string;
 }
@@ -15,7 +15,7 @@ export interface ModelConfig {
  * Online inference settings, named `ot` to stay compatible with v1.0.8 files.
  * The API key is deliberately absent: it lives encrypted in `secrets.json`.
  */
-export interface OnlineSettings extends ModelConfig {
+interface OnlineSettings extends ModelConfig {
   online: boolean;
   /** Fixed official endpoint; shown read-only so a key cannot be sent elsewhere. */
   server: string;
@@ -33,6 +33,21 @@ export interface Settings {
   ot: OnlineSettings;
 }
 
-export type SettingsPatch = {
-  [K in keyof Settings]?: Settings[K] extends object ? Partial<Settings[K]> : Settings[K];
-};
+export interface SettingsPatch {
+  log_level?: string;
+  locale?: string;
+  majsoul_server?: MajsoulServer;
+  mitm?: Partial<MITMConfig>;
+  model_config?: Partial<ModelConfig>;
+  ot?: Partial<Omit<OnlineSettings, 'server'>>;
+}
+
+export function mergeSettings(base: Settings, patch: SettingsPatch): Settings;
+export function mergeSettings(base: SettingsPatch, patch: SettingsPatch): SettingsPatch;
+export function mergeSettings(base: SettingsPatch, patch: SettingsPatch): SettingsPatch {
+  const next = { ...base, ...patch };
+  if (patch.mitm) next.mitm = { ...base.mitm, ...patch.mitm };
+  if (patch.model_config) next.model_config = { ...base.model_config, ...patch.model_config };
+  if (patch.ot) next.ot = { ...base.ot, ...patch.ot };
+  return next;
+}

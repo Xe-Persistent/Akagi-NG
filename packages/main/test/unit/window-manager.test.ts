@@ -66,14 +66,16 @@ describe('the window manager', () => {
   });
 
   it('passes a game launch through and reports what happened', async () => {
-    await expect(windowManager.createGameWindow({ url: 'https://game.test/1/' })).resolves.toEqual({
+    await expect(
+      windowManager.createGameWindow({ url: 'https://game.test/1/', useMitm: false }),
+    ).resolves.toEqual({
       ok: true,
     });
     expect(windowManager.getGameWindow()).not.toBeNull();
   });
 
   it('re-points the open game window when the proxy settings change', async () => {
-    await windowManager.createGameWindow({ url: 'https://game.test/1/' });
+    await windowManager.createGameWindow({ url: 'https://game.test/1/', useMitm: false });
     const game = windowManager.getGameWindow() as unknown as {
       readonly webContents: { debugger: { detachCalls: number } };
     };

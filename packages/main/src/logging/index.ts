@@ -7,8 +7,6 @@ import { app } from 'electron';
 import type { LogLevel, LogMessage } from 'electron-log';
 import log from 'electron-log/main';
 
-export type { Logger } from 'electron-log';
-
 /**
  * The electron-log levels the `log_level` setting accepts, least detailed first.
  * electron-log numbers them `error=0 … verbose=3, debug=4, silly=5` and writes a
@@ -112,7 +110,7 @@ async function cleanupOldLogs(logsDir: string) {
  * Configures logging. Must run before the first log line; everything written
  * through {@link createLogger} afterwards lands in `logsDir/akagi_<timestamp>.log`.
  */
-export function initializeLogger(logsDir: string, level?: string) {
+export function initializeLogger(logsDir: string) {
   mkdirSync(logsDir, { recursive: true });
 
   const now = new Date();
@@ -124,7 +122,7 @@ export function initializeLogger(logsDir: string, level?: string) {
   // crash and no flush is needed.
   log.transports.file.resolvePathFn = () => join(logsDir, `${LOG_FILE_PREFIX}${timestamp}.log`);
   log.transports.file.maxSize = MAX_LOG_SIZE;
-  setLogLevel(level ?? DEFAULT_LEVEL);
+  setLogLevel(DEFAULT_LEVEL);
 
   // Without this an uncaught error in a windowed app leaves no trace at all.
   log.errorHandler.startCatching({ showDialog: false });

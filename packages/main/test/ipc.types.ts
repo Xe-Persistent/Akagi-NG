@@ -1,4 +1,4 @@
-import type { IpcBridge, IpcResult } from '@akagi-ng/shared/ipc';
+import type { IpcBridge, IpcRequests, IpcResult } from '@akagi-ng/shared/ipc';
 import type { RedeemOutcome } from '@akagi-ng/shared/online';
 import { expectTypeOf } from 'vitest';
 
@@ -9,6 +9,10 @@ import { safeSend } from '../src/shared/utils.js';
 declare const bridge: IpcBridge;
 
 expectTypeOf(bridge.invoke('close-window')).toEqualTypeOf<Promise<void>>();
+expectTypeOf<IpcRequests['maximize-window']['args']>().toEqualTypeOf<[]>();
+type Patch = IpcRequests['settings:update']['args'][0];
+expectTypeOf<Patch>().not.toHaveProperty('game_url');
+expectTypeOf<NonNullable<Patch['ot']>>().not.toHaveProperty('server');
 expectTypeOf(bridge.invoke('toggle-hud', false)).toEqualTypeOf<Promise<boolean>>();
 expectTypeOf(bridge.invoke('online:redeem', 'code', undefined, true)).toEqualTypeOf<
   Promise<IpcResult<RedeemOutcome>>

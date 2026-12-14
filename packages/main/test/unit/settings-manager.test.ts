@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { MAJSOUL_SERVERS } from '@akagi-ng/shared/platforms';
@@ -46,6 +46,16 @@ describe('the settings store', () => {
     });
   });
 
+  it('skips disk writes for unchanged settings', () => {
+    const manager = new SettingsManager();
+    const path = join(workDir(), 'config', 'settings.json');
+    utimesSync(path, 1_600_000_000, 1_600_000_000);
+    const modified = statSync(path).mtimeMs;
+    const { locale, mitm } = manager.getSettings();
+    manager.updateSettings({ locale, mitm: { port: mitm.port } });
+    expect(statSync(path).mtimeMs).toBe(modified);
+  });
+
   it('keeps the online fields when one of them changes', () => {
     const manager = new SettingsManager();
     manager.updateSettings({ ot: { online: true, model_4p: 'mjot-4p' } });
@@ -60,7 +70,7 @@ describe('the settings store', () => {
     });
   });
 
-  it('clamps the decision timeout and refuses to move the endpoint', () => {
+  it('clamps the decision timeout', () => {
     const manager = new SettingsManager();
 
     manager.updateSettings({ ot: { react_timeout_ms: 20 } });
@@ -68,9 +78,32 @@ describe('the settings store', () => {
 
     manager.updateSettings({ ot: { react_timeout_ms: 30_000 } });
     expect(manager.getSettings().ot.react_timeout_ms).toBe(3000);
+  });
 
-    manager.updateSettings({ ot: { server: 'https://evil.example' } });
-    expect(manager.getSettings().ot.server).toBe('https://mjapi.shinkuan.me');
+  it('derives both endpoints from trusted settings without resetting a legacy file', () => {
+    const path = join(workDir(), 'config', 'settings.json');
+    writeFileSync(
+      path,
+      JSON.stringify({
+        majsoul_server: 'jp',
+        game_url: 'https://old.example/',
+        ot: { server: 'https://old.example/', online: true },
+        legacy: 'keep',
+      }),
+    );
+    const manager = new SettingsManager();
+    const expected = {
+      game_url: 'https://game.mahjongsoul.com/',
+      ot: { server: 'https://mjapi.shinkuan.me', online: true },
+    };
+    expect(manager.getSettings()).toMatchObject(expected);
+    manager.updateSettings({ log_level: 'debug' });
+    expect(JSON.parse(readFileSync(path, 'utf8'))).toMatchObject({
+      ...expected,
+      legacy: 'keep',
+      log_level: 'debug',
+    });
+    expect(existsSync(`${path}.bak`)).toBe(false);
   });
 
   it.each([

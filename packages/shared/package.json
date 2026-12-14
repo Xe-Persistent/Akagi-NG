@@ -37,7 +37,10 @@
       "default": "./dist/platforms.js"
     },
     "./settings": {
-      "types": "./src/settings.ts"
+      "types": "./src/settings.ts",
+      "browser": "./src/settings.ts",
+      "development": "./src/settings.ts",
+      "default": "./dist/settings.js"
     }
   }
 }

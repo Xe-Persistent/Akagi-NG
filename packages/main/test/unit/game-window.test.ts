@@ -34,6 +34,8 @@ function created(window: GameWindow): FakeBrowserWindow {
   return opened as unknown as FakeBrowserWindow;
 }
 
+const direct = { url: 'https://game.test/1/', useMitm: false };
+
 describe('the game window', () => {
   let window: GameWindow;
 
@@ -47,25 +49,18 @@ describe('the game window', () => {
     nativeTheme.shouldUseDarkColors = false;
   });
 
-  it('refuses to open without a url', async () => {
-    await expect(window.open({})).resolves.toEqual({ ok: false, reason: 'url' });
-
-    expect(BrowserWindow.getAllWindows()).toHaveLength(1);
-    expect(window.get()).toBeNull();
-  });
-
   it('focuses the window it already has instead of opening a second one', async () => {
-    await window.open({ url: 'https://game.test/1/' });
+    await window.open(direct);
     const first = created(window);
 
-    await expect(window.open({ url: 'https://game.test/1/' })).resolves.toEqual({ ok: true });
+    await expect(window.open(direct)).resolves.toEqual({ ok: true });
 
     expect(BrowserWindow.getAllWindows()).toHaveLength(1);
     expect(first.callsTo('focus')).toHaveLength(1);
   });
 
   it('opens the game in its own persistent partition', async () => {
-    await window.open({ url: 'https://game.test/1/' });
+    await window.open(direct);
     const opened = created(window);
 
     expect(opened.options).toMatchObject({
@@ -84,21 +79,30 @@ describe('the game window', () => {
   it('follows the system theme for the background', async () => {
     nativeTheme.shouldUseDarkColors = true;
 
-    await window.open({ url: 'https://game.test/1/' });
+    await window.open(direct);
 
     expect(created(window).options.backgroundColor).toBe('#18181b');
   });
 
   it('hardens the session before the page ever loads', async () => {
-    await window.open({ url: 'https://game.test/1/' });
+    await window.open(direct);
 
     expect(hardenGameSession).toHaveBeenCalledWith(created(window));
     const [loadUrl] = created(window).callsTo('loadURL');
     expect(loadUrl).toEqual(['https://game.test/1/']);
   });
 
-  it('routes direct and attaches the debugger capture by default', async () => {
-    await window.open({ url: 'https://game.test/1/' });
+  it('opens a direct game without attaching a debugger when there is no engine', async () => {
+    const preview = new GameWindow();
+    await expect(preview.open(direct)).resolves.toEqual({ ok: true });
+    const opened = created(preview);
+    expect(routeDirect).toHaveBeenCalledWith(opened);
+    expect(opened.callsTo('loadURL')).toEqual([[direct.url]]);
+    expect(opened.webContents.debugger.attachCalls).toHaveLength(0);
+  });
+
+  it('routes direct and attaches the debugger when MITM is off', async () => {
+    await window.open(direct);
     const opened = created(window);
 
     expect(routeDirect).toHaveBeenCalledWith(opened);
@@ -117,7 +121,7 @@ describe('the game window', () => {
   });
 
   it('switches capture mode when the proxy settings change', async () => {
-    await window.open({ url: 'https://game.test/1/' });
+    await window.open(direct);
     const opened = created(window);
 
     await window.syncProxy(true);
@@ -142,13 +146,13 @@ describe('the game window', () => {
     vi.mocked(hardenGameSession).mockImplementationOnce(() => {
       throw new Error('session failed');
     });
-    await expect(window.open({ url: 'https://game.test/' })).resolves.toEqual({
+    await expect(window.open(direct)).resolves.toEqual({
       ok: false,
       reason: 'url',
     });
     expect(window.get()).toBeNull();
     expect(BrowserWindow.getAllWindows()[0]?.isDestroyed()).toBe(true);
-    await expect(window.open({ url: 'https://game.test/' })).resolves.toEqual({ ok: true });
+    await expect(window.open(direct)).resolves.toEqual({ ok: true });
   });
 
   it('reports a failed proxy setup to both pending launches and retries on a new window', async () => {
@@ -172,7 +176,7 @@ describe('the game window', () => {
   it('never attaches or navigates a closed window after its route resolves', async () => {
     const route = Promise.withResolvers<void>();
     vi.mocked(routeDirect).mockReturnValueOnce(route.promise);
-    const first = window.open({ url: 'https://game.test/' });
+    const first = window.open(direct);
     const closed = created(window);
     closed.close();
     await window.open({ url: 'https://game.test/retry', useMitm: true });
@@ -186,7 +190,7 @@ describe('the game window', () => {
   });
 
   it('detaches when a window is destroyed without a close request', async () => {
-    await window.open({ url: 'https://game.test/' });
+    await window.open(direct);
     const opened = created(window);
     opened.destroy();
     expect(opened.webContents.debugger.listenerCount('message')).toBe(0);
@@ -209,7 +213,7 @@ describe('the game window', () => {
       };
 
       try {
-        return await window.open({ url: 'https://game.test/1/' });
+        return await window.open(direct);
       } finally {
         BrowserWindow.prototype.loadURL = original;
       }
@@ -245,7 +249,7 @@ describe('the game window', () => {
   });
 
   it('denies popups to anything but http and https', async () => {
-    await window.open({ url: 'https://game.test/1/' });
+    await window.open(direct);
     const handler = created(window).webContents.windowOpenHandler;
     if (!handler) throw new Error('no window open handler was installed');
 
@@ -255,7 +259,7 @@ describe('the game window', () => {
   });
 
   it('toggles fullscreen on F11 and swallows the key', async () => {
-    await window.open({ url: 'https://game.test/1/' });
+    await window.open(direct);
     const opened = created(window);
     const preventDefault = vi.fn();
 
@@ -276,7 +280,7 @@ describe('the game window', () => {
   });
 
   it('leaves other keys alone', async () => {
-    await window.open({ url: 'https://game.test/1/' });
+    await window.open(direct);
     const opened = created(window);
     const preventDefault = vi.fn();
 

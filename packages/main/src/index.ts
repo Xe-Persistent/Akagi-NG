@@ -36,16 +36,15 @@ logger.info(`Node.js: ${process.versions.node} | Electron: ${process.versions.el
 // so every window — including OAuth popups — matches plain Chrome.
 app.userAgentFallback = anonymizeUserAgent(app.userAgentFallback);
 
-const engineService = new EngineService();
-const mitmProxyManager = new MitmProxyManager(engineService);
-const windowManager = new WindowManager(engineService);
+function createCapture() {
+  const engine = new EngineService();
+  return { engine, mitm: new MitmProxyManager(engine) };
+}
+
+const capture = process.argv.includes('--mock') ? undefined : createCapture();
+const windowManager = new WindowManager(capture?.engine);
 const updaterManager = new UpdaterManager(windowManager);
-const shutdownCoordinator = new ShutdownCoordinator(windowManager, engineService, mitmProxyManager);
-
-/** `npm run dev:mock` plays canned scenarios instead of capturing a game. */
-const isMockRun = process.argv.includes('--mock');
-
-engineService.setMockMode(isMockRun);
+const shutdownCoordinator = new ShutdownCoordinator(windowManager, capture);
 
 app.on('second-instance', () => {
   logger.info('Second instance detected. Focusing the existing window.');
@@ -60,12 +59,7 @@ app.on('second-instance', () => {
 });
 
 process.on('uncaughtException', (error) => {
-  logger.error('Uncaught Exception:', error);
   dialog.showErrorBox('Main Process Crash', error.message || String(error));
-});
-
-process.on('unhandledRejection', (reason) => {
-  logger.error('Unhandled Rejection:', reason);
 });
 
 void app.whenReady().then(async () => {
@@ -78,12 +72,11 @@ void app.whenReady().then(async () => {
     app.quit();
     return;
   }
-  registerIpcHandlers(windowManager, engineService, mitmProxyManager, updaterManager);
+  registerIpcHandlers(windowManager, updaterManager, capture);
 
-  // A mock run reads canned scenarios and captures nothing.
-  if (!isMockRun) {
+  if (capture) {
     try {
-      await mitmProxyManager.start();
+      await capture.mitm.start();
     } catch (error) {
       // Keep the dashboard available so the user can change the port or mode.
       logger.error('Failed to start MITM proxy:', error);
@@ -94,9 +87,7 @@ void app.whenReady().then(async () => {
   windowManager.setupTray(() => updaterManager.checkForUpdates());
   void windowManager.createDashboardWindow();
 
-  if (isMockRun) {
-    startMockStream();
-  }
+  if (!capture) startMockStream();
 
   updaterManager.checkForUpdates();
 

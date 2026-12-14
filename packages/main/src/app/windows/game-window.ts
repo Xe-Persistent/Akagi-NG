@@ -24,7 +24,6 @@ const logger = createLogger('GameWindow');
 export class GameWindow {
   private window: BrowserWindow | null = null;
   private opening: Promise<GameLaunchResult> | null = null;
-  private gameHandler: GameHandler | null = null;
 
   constructor(private readonly engine?: EngineService) {}
 
@@ -59,8 +58,6 @@ export class GameWindow {
       if (this.window !== window) return;
       this.window = null;
       this.opening = null;
-      this.gameHandler?.detach();
-      this.gameHandler = null;
     });
 
     this.opening = this.initialize(window, url, useMitm);
@@ -86,8 +83,13 @@ export class GameWindow {
       this.registerWindowEvents(window);
       hardenGameSession(window);
       if (useMitm) setup = 'proxy';
-      await this.syncProxy(useMitm);
+      await (useMitm ? routeThroughMitmProxy(window) : routeDirect(window));
       if (closing || this.get() !== window) return { ok: true };
+      if (!useMitm && this.engine) {
+        const handler = new GameHandler(window.webContents, this.engine);
+        handler.attach();
+        window.once('closed', () => handler.detach());
+      }
       setup = undefined;
       await window.loadURL(url);
       return { ok: true };
@@ -101,30 +103,6 @@ export class GameWindow {
       logger.error(`Failed to open the game window (${reason}):`, error);
       window.destroy();
       return { ok: false, reason };
-    }
-  }
-
-  /**
-   * Applies the proxy the current mode needs: MITM points the window at our
-   * loopback proxy, CDP clears one left behind by an earlier MITM run. The
-   * capture path follows, so CDP and MITM never observe the same socket.
-   * Called on open and again whenever the proxy settings change.
-   */
-  public async syncProxy(useMitm: boolean): Promise<void> {
-    const window = this.get();
-    if (!window) return;
-
-    logger.info(`Applying game proxy settings (mitm: ${useMitm})`);
-    await (useMitm ? routeThroughMitmProxy(window) : routeDirect(window));
-    if (this.get() !== window) return;
-
-    if (useMitm) {
-      this.gameHandler?.detach();
-      this.gameHandler = null;
-    } else if (this.engine && !this.gameHandler) {
-      const handler = new GameHandler(window.webContents, this.engine);
-      handler.attach();
-      this.gameHandler = handler;
     }
   }
 

@@ -27,6 +27,7 @@
         "en": "English Server"
       },
       "mode_mitm": "External Proxy",
+      "mode_hint": "If the game window is open, close and reopen it after the match to apply mode or proxy changes.",
       "mitm": {
         "port": "Listen Port",
         "upstream": "Upstream Proxy (Optional)"

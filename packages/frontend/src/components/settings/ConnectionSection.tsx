@@ -60,7 +60,10 @@ export function ConnectionSection({ settings, updateSettings }: ConnectionSectio
     <div className='space-y-4'>
       <h3 className='settings-section-title'>{t('settings.connection.title')}</h3>
 
-      <SettingsItem label={t('settings.connection.mode')}>
+      <SettingsItem
+        label={t('settings.connection.mode')}
+        description={t('settings.connection.mode_hint')}
+      >
         <CapsuleSwitch
           className='w-fit max-w-full'
           checked={settings.mitm.enabled}

@@ -18,6 +18,7 @@ import {
 interface ManagerStub {
   toggleHudWindow: ReturnType<typeof vi.fn>;
   createGameWindow: ReturnType<typeof vi.fn>;
+  getGameWindow: ReturnType<typeof vi.fn>;
   getMainWindow: ReturnType<typeof vi.fn>;
 }
 
@@ -25,6 +26,7 @@ function manager(dashboard: FakeBrowserWindow | null) {
   const stub: ManagerStub = {
     toggleHudWindow: vi.fn(async () => true),
     createGameWindow: vi.fn(async () => ({ ok: true })),
+    getGameWindow: vi.fn(() => null),
     getMainWindow: vi.fn(() => dashboard),
   };
   return stub as unknown as WindowManager & ManagerStub;
@@ -107,6 +109,15 @@ describe('the window IPC surface', () => {
     await expect(invokeIpc('start-game', { id: 1 }, { url, useMitm: false })).resolves.toEqual({
       ok: true,
     });
+  });
+
+  it('still focuses the open game while a switch to proxy mode is deferred', async () => {
+    const windowManager = manager(null);
+    windowManager.getGameWindow.mockReturnValue(new BrowserWindow());
+    registerWindowHandlers(windowManager, { running: false });
+    const options = { url: 'https://game.test', useMitm: true };
+    await expect(invokeIpc('start-game', { id: 1 }, options)).resolves.toEqual({ ok: true });
+    expect(windowManager.createGameWindow).toHaveBeenCalledWith(options);
   });
 
   it('passes a failed launch back instead of throwing', async () => {

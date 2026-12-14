@@ -1,5 +1,5 @@
 import type { Settings, SettingsPatch } from '@akagi-ng/shared/settings';
-import { BrowserWindow, type WebContents } from 'electron';
+import { BrowserWindow, dialog, type WebContents } from 'electron';
 
 import { createLogger, setLogLevel } from '../../logging/index.js';
 import type { MitmProxyManager } from '../../services/capture/mitm-proxy.js';
@@ -18,9 +18,16 @@ export interface CaptureControls {
   engine: Pick<EngineService, 'refreshInferenceSource'>;
 }
 
+function needsProxyUpdate(running: boolean, before: Settings['mitm'], after: Settings['mitm']) {
+  return (
+    running !== after.enabled ||
+    (running && (before.port !== after.port || before.upstream !== after.upstream))
+  );
+}
+
 /** Settings reads/writes, plus applying what a change implies. */
 export function registerSettingsHandlers(
-  windowManager: Pick<WindowManager, 'syncGameWindowProxy'>,
+  windowManager: Pick<WindowManager, 'deferUntilGameCloses'>,
   capture?: CaptureControls,
 ) {
   const settings = getSettingsManager();
@@ -34,36 +41,49 @@ export function registerSettingsHandlers(
     return next;
   }
 
+  let proxyDeferred = false;
+  async function applyDeferredProxy(active?: Settings['mitm']) {
+    proxyDeferred = false;
+    try {
+      const current = settings.getSettings();
+      // Roll back only a working listener. Keep a first-time setup available for retry.
+      await applyCaptureSettings(active ? { ...current, mitm: active } : current, current);
+    } catch (error) {
+      logger.error('Failed to apply deferred proxy settings:', error);
+      dialog.showErrorBox('Failed to apply MITM proxy settings', errorMessage(error));
+    }
+  }
+
   async function applyCaptureSettings(before: Settings, after: Settings, patch?: SettingsPatch) {
     if (!capture) return;
     const { mitm, engine } = capture;
 
-    async function route(enabled: boolean) {
-      if (enabled) await mitm.start();
-      await windowManager.syncGameWindowProxy(enabled);
-    }
-
     // A bind failure at startup leaves the preference intact. Saving the
     // same port after freeing it must be able to start the proxy again.
     const wasRunning = mitm.running;
-    const routeChanged =
-      before.mitm.port !== after.mitm.port || before.mitm.upstream !== after.mitm.upstream;
-    const changeProxy =
-      (!patch || patch.mitm) && (after.mitm.enabled !== wasRunning || (wasRunning && routeChanged));
-    let stopped = false;
+    let changed = false;
     try {
-      if (changeProxy) {
-        await mitm.stop();
-        stopped = true;
-        await route(after.mitm.enabled);
+      if (
+        (!patch || patch.mitm) &&
+        !proxyDeferred &&
+        needsProxyUpdate(wasRunning, before.mitm, after.mitm)
+      ) {
+        proxyDeferred = windowManager.deferUntilGameCloses(() => {
+          void enqueue(() => applyDeferredProxy(wasRunning ? before.mitm : undefined));
+        });
+        if (!proxyDeferred) {
+          if (wasRunning) await mitm.stop();
+          changed = true;
+          if (after.mitm.enabled) await mitm.start();
+        }
       }
       if (before.ot.online !== after.ot.online) engine.refreshInferenceSource();
     } catch (error) {
       settings.restoreSettings(before);
-      if (stopped) {
+      if (changed) {
         try {
-          await mitm.stop();
-          await route(wasRunning);
+          if (mitm.running) await mitm.stop();
+          if (wasRunning) await mitm.start();
         } catch (rollbackError) {
           throw new Error(
             `${errorMessage(error)}. Failed to restore the previous proxy: ${errorMessage(rollbackError)}`,

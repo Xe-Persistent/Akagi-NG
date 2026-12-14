@@ -74,8 +74,12 @@ export class WindowManager {
     return this.game.open(options);
   }
 
-  /** Re-points an open game window after the proxy settings changed. */
-  public syncGameWindowProxy(useMitm: boolean): Promise<void> {
-    return this.game.syncProxy(useMitm);
+  public deferUntilGameCloses(apply: () => void): boolean {
+    const game = this.game.get();
+    if (!game) return false;
+    game.once('closed', () => {
+      if (!this.isQuitting) apply();
+    });
+    return true;
   }
 }

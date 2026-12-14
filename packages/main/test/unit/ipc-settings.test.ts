@@ -12,9 +12,11 @@ import log from 'electron-log/main';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { registerSettingsHandlers } from '../../src/app/ipc/settings.js';
+import { WindowManager } from '../../src/app/window-manager.js';
 import { getSettingsManager } from '../../src/services/settings-manager.js';
 import {
   BrowserWindow,
+  dialogs,
   invokeIpc,
   messagesOn,
   resetIpcListeners,
@@ -36,9 +38,7 @@ function services() {
         running = false;
       }),
     },
-    windowManager: {
-      syncGameWindowProxy: vi.fn().mockResolvedValue(undefined),
-    },
+    windowManager: new WindowManager(),
     engine: { refreshInferenceSource: vi.fn() },
   };
 }
@@ -56,6 +56,7 @@ describe('the settings IPC surface', () => {
     resetIpcListeners();
     resetSentMessages();
     BrowserWindow.resetInstances();
+    dialogs.errorBoxes.length = 0;
     getSettingsManager().resetSettings();
 
     deps = services();
@@ -83,7 +84,6 @@ describe('the settings IPC surface', () => {
     expect(getSettingsManager().getSettings().model_config.model_4p).toBe('other.safetensors');
     expect(deps.mitm.stop).not.toHaveBeenCalled();
     expect(deps.mitm.start).not.toHaveBeenCalled();
-    expect(deps.windowManager.syncGameWindowProxy).not.toHaveBeenCalled();
     expect(deps.engine.refreshInferenceSource).not.toHaveBeenCalled();
   });
 
@@ -93,12 +93,12 @@ describe('the settings IPC surface', () => {
     expect(log.transports.file.level).toBe('debug');
   });
 
-  it('restarts the proxy and re-points the window when its configuration moves', async () => {
+  it('starts the proxy when it is enabled', async () => {
     await update({ mitm: { enabled: true, port: 7890 } });
 
-    expect(deps.mitm.stop).toHaveBeenCalledTimes(1);
+    expect(deps.mitm.stop).not.toHaveBeenCalled();
     expect(deps.mitm.start).toHaveBeenCalledTimes(1);
-    expect(deps.windowManager.syncGameWindowProxy).toHaveBeenCalledWith(true);
+    expect(deps.mitm.running).toBe(true);
   });
 
   it('only stops the proxy when it is being switched off', async () => {
@@ -109,18 +109,17 @@ describe('the settings IPC surface', () => {
 
     expect(deps.mitm.stop).toHaveBeenCalledTimes(1);
     expect(deps.mitm.start).not.toHaveBeenCalled();
-    expect(deps.windowManager.syncGameWindowProxy).toHaveBeenCalledWith(false);
+    expect(deps.mitm.running).toBe(false);
   });
 
-  it('re-points the window when only the port changed', async () => {
+  it('restarts the proxy immediately when the port changes and the game is closed', async () => {
     await update({ mitm: { enabled: true } });
     vi.clearAllMocks();
 
     await update({ mitm: { port: 7891 } });
 
-    // The open window still points at the old port.
     expect(deps.mitm.stop).toHaveBeenCalledTimes(1);
-    expect(deps.windowManager.syncGameWindowProxy).toHaveBeenCalledWith(true);
+    expect(deps.mitm.start).toHaveBeenCalledOnce();
   });
 
   it('restores the exact settings and route after the new port fails to bind', async () => {
@@ -136,7 +135,6 @@ describe('the settings IPC surface', () => {
     expect(getSettingsManager().getSettings()).toEqual(before);
     expect(deps.mitm.running).toBe(true);
     expect(deps.mitm.start).toHaveBeenCalledTimes(2);
-    expect(deps.windowManager.syncGameWindowProxy).toHaveBeenCalledExactlyOnceWith(true);
     expect(deps.engine.refreshInferenceSource).not.toHaveBeenCalled();
     expect(messagesOn('locale-changed')).toEqual([]);
   });
@@ -148,7 +146,7 @@ describe('the settings IPC surface', () => {
     await expect(invokeIpc('settings:reset')).rejects.toThrow('still listening');
     expect(getSettingsManager().getSettings().mitm.enabled).toBe(true);
     expect(deps.mitm.running).toBe(true);
-    expect(deps.windowManager.syncGameWindowProxy).not.toHaveBeenCalled();
+    expect(deps.mitm.start).not.toHaveBeenCalled();
   });
 
   it('retries the same configuration if the proxy failed at startup', async () => {
@@ -166,7 +164,6 @@ describe('the settings IPC surface', () => {
     });
     expect(deps.mitm.stop).not.toHaveBeenCalled();
     expect(deps.mitm.start).not.toHaveBeenCalled();
-    expect(deps.windowManager.syncGameWindowProxy).not.toHaveBeenCalled();
     expect(await update({ mitm: { port: 7900 } })).toEqual({
       success: false,
       error: 'EADDRINUSE',
@@ -184,16 +181,84 @@ describe('the settings IPC surface', () => {
       mitm: { enabled: false },
       ot: { online: false },
     });
-    expect(deps.windowManager.syncGameWindowProxy).not.toHaveBeenCalled();
+    expect(deps.mitm.start).not.toHaveBeenCalled();
+    expect(deps.mitm.stop).not.toHaveBeenCalled();
   });
 
-  it('restores direct capture when applying a new proxy to the window fails', async () => {
-    deps.windowManager.syncGameWindowProxy.mockRejectedValueOnce(new Error('route failed'));
-    const result = await update({ mitm: { enabled: true } });
-    expect(result).toEqual({ success: false, error: 'route failed' });
-    expect(getSettingsManager().getSettings().mitm.enabled).toBe(false);
+  async function openProxiedGame() {
+    await update({ mitm: { enabled: true } });
+    const opened = await deps.windowManager.createGameWindow({
+      url: 'https://game.test/',
+      useMitm: true,
+    });
+    expect(opened).toEqual({ ok: true });
+    vi.clearAllMocks();
+    const game = deps.windowManager.getGameWindow();
+    expect.assert(game);
+    return game;
+  }
+
+  it('keeps the listener alive until the game closes when switching to direct capture', async () => {
+    const game = await openProxiedGame();
+    const result = await update({ mitm: { enabled: false }, ot: { online: true } });
+    expect(result).toMatchObject({ success: true, data: { mitm: { enabled: false } } });
+    expect(deps.engine.refreshInferenceSource).toHaveBeenCalledOnce();
+    expect(deps.mitm.stop).not.toHaveBeenCalled();
+    game.close();
+    await invokeIpc('settings:get');
     expect(deps.mitm.running).toBe(false);
-    expect(deps.windowManager.syncGameWindowProxy).toHaveBeenLastCalledWith(false);
+    expect(deps.mitm.stop).toHaveBeenCalledOnce();
+    expect(deps.mitm.start).not.toHaveBeenCalled();
+  });
+
+  it('applies only the latest route after the game closes', async () => {
+    const game = await openProxiedGame();
+    await update({ mitm: { port: 7990 } });
+    await update({ mitm: { port: 7991 } });
+    expect(deps.mitm.stop).not.toHaveBeenCalled();
+    game.close();
+    expect(await invokeIpc('settings:get')).toMatchObject({ mitm: { port: 7991 } });
+    expect(deps.mitm.stop).toHaveBeenCalledOnce();
+    expect(deps.mitm.start).toHaveBeenCalledOnce();
+  });
+
+  it('skips a restart when the user reverts the change before closing the game', async () => {
+    const game = await openProxiedGame();
+    await update({ mitm: { enabled: false } });
+    await update({ mitm: { enabled: true } });
+    game.close();
+    await invokeIpc('settings:get');
+    expect(deps.mitm.stop).not.toHaveBeenCalled();
+    expect(deps.mitm.start).not.toHaveBeenCalled();
+  });
+
+  it('restores the previous listener without losing edits when a deferred bind fails', async () => {
+    const game = await openProxiedGame();
+    await update({ mitm: { port: 7991 }, locale: 'ja-JP' });
+    deps.mitm.start.mockRejectedValueOnce(new Error('EADDRINUSE'));
+
+    game.close();
+
+    expect(await invokeIpc('settings:get')).toMatchObject({
+      mitm: { enabled: true, port: 6789 },
+      locale: 'ja-JP',
+    });
+    expect(deps.mitm.running).toBe(true);
+    expect(deps.mitm.start).toHaveBeenCalledTimes(2);
+    expect(dialogs.errorBoxes.at(-1)?.content).toBe('EADDRINUSE');
+  });
+
+  it('retains the listening port and unrelated edits when a deferred stop fails', async () => {
+    const game = await openProxiedGame();
+    await update({ mitm: { port: 7991 }, locale: 'ja-JP' });
+    deps.mitm.stop.mockRejectedValueOnce(new Error('still listening'));
+    game.close();
+    expect(await invokeIpc('settings:get')).toMatchObject({
+      mitm: { enabled: true, port: 6789 },
+      locale: 'ja-JP',
+    });
+    expect(dialogs.errorBoxes.at(-1)?.content).toBe('still listening');
+    expect(deps.mitm.start).not.toHaveBeenCalled();
   });
 
   it('keeps concurrent reads and changes behind a pending rollback', async () => {

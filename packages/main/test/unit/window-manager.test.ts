@@ -74,17 +74,14 @@ describe('the window manager', () => {
     expect(windowManager.getGameWindow()).not.toBeNull();
   });
 
-  it('re-points the open game window when the proxy settings change', async () => {
+  it('skips deferred proxy changes during shutdown', async () => {
+    const apply = vi.fn();
+    expect(windowManager.deferUntilGameCloses(apply)).toBe(false);
     await windowManager.createGameWindow({ url: 'https://game.test/1/', useMitm: false });
-    const game = windowManager.getGameWindow() as unknown as {
-      readonly webContents: { debugger: { detachCalls: number } };
-    };
-
-    await windowManager.syncGameWindowProxy(true);
-    expect(game.webContents.debugger.detachCalls).toBe(1);
-
-    await windowManager.syncGameWindowProxy(false);
-    expect(game.webContents.debugger.detachCalls).toBe(1);
+    expect(windowManager.deferUntilGameCloses(apply)).toBe(true);
+    windowManager.setQuitting(true);
+    windowManager.getGameWindow()?.close();
+    expect(apply).not.toHaveBeenCalled();
   });
 
   describe('the tray', () => {

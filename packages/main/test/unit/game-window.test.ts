@@ -120,26 +120,18 @@ describe('the game window', () => {
     expect(opened.webContents.debugger.attachCalls).toEqual([]);
   });
 
-  it('switches capture mode when the proxy settings change', async () => {
+  it('keeps direct capture until the window closes and uses the new route on reopen', async () => {
     await window.open(direct);
     const opened = created(window);
-
-    await window.syncProxy(true);
-    expect(routeThroughMitmProxy).toHaveBeenCalledWith(opened);
-    // A detached handler never re-attaches: the two must not observe one socket.
-    expect(opened.webContents.debugger.detachCalls).toBe(1);
-
-    await window.syncProxy(false);
-    expect(routeDirect).toHaveBeenCalledTimes(2);
-    expect(opened.webContents.debugger.attachCalls).toEqual(['1.3', '1.3']);
-  });
-
-  it('does nothing to a proxy when there is no window', async () => {
-    await window.syncProxy(true);
-    await window.syncProxy(false);
-
+    const proxy = { ...direct, useMitm: true };
+    await window.open(proxy);
     expect(routeThroughMitmProxy).not.toHaveBeenCalled();
-    expect(routeDirect).not.toHaveBeenCalled();
+    expect(opened.webContents.debugger.detachCalls).toBe(0);
+    opened.close();
+    expect(opened.webContents.debugger.detachCalls).toBe(1);
+    await window.open(proxy);
+    expect(routeThroughMitmProxy).toHaveBeenCalledExactlyOnceWith(created(window));
+    expect(created(window).webContents.debugger.attachCalls).toEqual([]);
   });
 
   it('releases a window whose session failed to initialize', async () => {

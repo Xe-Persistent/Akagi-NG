@@ -140,7 +140,7 @@ describe('the online account', () => {
 });
 
 describe('the checkout timer', () => {
-  it.each(['redemption', 'confirm-abandon', 'starting'] as const)(
+  it.each(['redemption', 'unsaved', 'confirm-abandon', 'starting'] as const)(
     'waits for explicit action in the %s phase',
     async (phase) => {
       vi.useFakeTimers();
@@ -170,17 +170,20 @@ describe('the checkout timer', () => {
     close?.();
   });
 
-  it('stops auto-polling when a paid code needs manual recovery', async () => {
-    vi.useFakeTimers();
-    const { invoke } = setup();
-    invoke.mockResolvedValueOnce(success({ ...ORDER, stored: false, redemptionPending: true }));
-    const stored = vi.fn();
-    const close = watchPurchase('collecting', vi.fn(), stored, vi.fn());
-    await vi.advanceTimersByTimeAsync(12000);
-    expect(invoke).toHaveBeenCalledTimes(1);
-    expect(stored).not.toHaveBeenCalled();
-    close?.();
-  });
+  it.each([{ status: 'ready', redemptionPending: true }, { status: 'unsaved' }])(
+    'stops auto-polling when a paid purchase needs manual recovery ($status)',
+    async (outcome) => {
+      vi.useFakeTimers();
+      const { invoke } = setup();
+      invoke.mockResolvedValueOnce(success({ ...ORDER, stored: false, ...outcome }));
+      const stored = vi.fn();
+      const close = watchPurchase('collecting', vi.fn(), stored, vi.fn());
+      await vi.advanceTimersByTimeAsync(12000);
+      expect(invoke).toHaveBeenCalledTimes(1);
+      expect(stored).not.toHaveBeenCalled();
+      close?.();
+    },
+  );
 
   it('waits for the previous poll, retries a failed request and stops after collection', async () => {
     vi.useFakeTimers();

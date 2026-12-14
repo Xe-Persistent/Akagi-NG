@@ -50,7 +50,7 @@ export interface RedeemOutcome {
 
 export interface PendingPurchase {
   product: string;
-  phase: 'payment' | 'redemption' | 'collecting';
+  phase: 'payment' | 'redemption' | 'collecting' | 'unsaved';
   canReopen: boolean;
 }
 
@@ -71,7 +71,7 @@ export interface CheckoutSummary {
 }
 
 export interface PurchaseStatus extends CheckoutSummary {
-  status: CheckoutState | 'abandoned';
+  status: CheckoutState | 'abandoned' | 'unsaved';
   stored: boolean;
   canReopen?: boolean;
   planChanged?: boolean;

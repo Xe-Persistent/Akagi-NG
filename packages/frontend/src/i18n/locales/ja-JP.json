@@ -90,6 +90,8 @@
       "purchase_abandon_warning": "この端末の未払いの注文履歴だけを削除します。決済は取り消されません。お支払い済み、または決済中の場合は、キーを受け取れなくなるおそれがあるため削除しないでください。",
       "purchase_confirm_abandon": "未払いを確認して注文履歴を削除",
       "purchase_ready": "支払いが完了し、キーを保存しました。",
+      "purchase_unsaved": "キーは発行されましたが、この端末に保存できませんでした。保存に成功するまで Akagi-NG を終了せず、再試行してください。",
+      "purchase_retry_save": "保存を再試行",
       "purchase_failed": "購入を完了できませんでした。",
       "purchase_expired": "支払い画面の有効期限が切れました。",
       "purchase_delivered": "購入は完了しています。キーはメールで送付されました。",

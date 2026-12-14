@@ -431,18 +431,18 @@ describe('polling a checkout', () => {
 
     writeFileSync(path, '{');
     checkout.resolve(readyResult());
-    await expect(poll).rejects.toThrow(/invalid JSON/);
+    await expect(poll).resolves.toMatchObject({ status: 'unsaved', stored: false });
     expect(readFileSync(path, 'utf8')).toBe('{');
     expect(manager.pendingPurchase).toEqual({
       product: 'pro-30',
-      phase: 'collecting',
+      phase: 'unsaved',
       canReopen: false,
     });
     await expect(manager.reopen()).rejects.toThrow(/payment page/);
     expect(readApiKey()).toBe('existing');
 
     writeFileSync(path, saved);
-    expect(await manager.poll()).toMatchObject({ stored: true });
+    expect(await manager.poll()).toMatchObject({ status: 'ready', stored: true });
     expect(calls.checkoutResult).toHaveLength(1);
     resetSecretCache();
     expect(readApiKey()).toBe('sk-new');
@@ -654,7 +654,7 @@ describe('polling a checkout', () => {
       throw new Error('encryption failed');
     });
     reply.resolve(redeemedResult({ extended: true, key: null }));
-    await expect(poll).rejects.toThrow('encryption failed');
+    await expect(poll).resolves.toMatchObject({ status: 'unsaved', stored: false });
     await expect(manager.poll()).resolves.toMatchObject({ stored: true });
     expect(calls.checkoutResult).toHaveLength(1);
     expect(calls.redeem).toHaveLength(1);

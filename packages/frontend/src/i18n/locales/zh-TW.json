@@ -90,6 +90,8 @@
       "purchase_abandon_warning": "只會移除本機的未付款訂單紀錄，不會取消付款。如果已經付款或正在付款，請勿移除，否則可能無法領取金鑰。",
       "purchase_confirm_abandon": "確認尚未付款並移除紀錄",
       "purchase_ready": "付款完成，金鑰已儲存。",
+      "purchase_unsaved": "金鑰已領取，但無法儲存到本機。請重試儲存，成功前請勿結束 Akagi-NG。",
+      "purchase_retry_save": "重試儲存",
       "purchase_failed": "購買未能完成。",
       "purchase_expired": "付款視窗已過期。",
       "purchase_delivered": "購買已完成，金鑰已寄到你的信箱。",

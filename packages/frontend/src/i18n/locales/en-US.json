@@ -90,6 +90,8 @@
       "purchase_abandon_warning": "This only removes the unpaid order from this device. It does not cancel a payment. If you’ve paid or payment is in progress, keep the order so you can collect your key.",
       "purchase_confirm_abandon": "I haven’t paid. Remove order",
       "purchase_ready": "Paid. The key is stored.",
+      "purchase_unsaved": "Your key was issued but could not be saved on this device. Retry saving before quitting Akagi-NG.",
+      "purchase_retry_save": "Retry saving",
       "purchase_failed": "Purchase could not be completed.",
       "purchase_expired": "Checkout expired.",
       "purchase_delivered": "Purchase complete, the key was emailed to you.",

@@ -90,6 +90,8 @@
       "purchase_abandon_warning": "仅移除本机的未付款订单记录，不会取消支付。如果已经付款或正在付款，请勿移除，否则可能无法领取密钥。",
       "purchase_confirm_abandon": "确认未付款并移除记录",
       "purchase_ready": "支付完成，密钥已保存。",
+      "purchase_unsaved": "密钥已领取，但未能保存到本机。请重试保存，成功前请勿退出 Akagi-NG。",
+      "purchase_retry_save": "重试保存",
       "purchase_failed": "购买未能完成。",
       "purchase_expired": "支付窗口已过期。",
       "purchase_delivered": "购买已完成，密钥已发送到你的邮箱。",

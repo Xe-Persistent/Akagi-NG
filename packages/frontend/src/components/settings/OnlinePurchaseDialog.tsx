@@ -77,6 +77,7 @@ const actions = {
   reopen: reopenPurchaseApi,
   abandon: abandonPurchaseApi,
   retry: retryRedemptionApi,
+  save: pollPurchaseApi,
   copy: takeVoucherApi,
 };
 
@@ -218,7 +219,10 @@ function PurchaseView({ onStored }: Pick<OnlinePurchaseDialogProps, 'onStored'>)
 
   const redemption =
     order.phase === 'redemption' || (order.phase === 'finished' && order.result.redemptionPending);
+  const unsaved =
+    order.phase === 'unsaved' || (order.phase === 'finished' && order.result.status === 'unsaved');
   const message = (() => {
+    if (unsaved) return t('settings.ot.purchase_unsaved');
     if (redemption) return t('settings.ot.purchase_unconfirmed');
     if (order.phase === 'copied') return t('settings.ot.purchase_code_copied');
     if (order.phase === 'loading' || order.phase === 'starting')
@@ -255,9 +259,12 @@ function PurchaseView({ onStored }: Pick<OnlinePurchaseDialogProps, 'onStored'>)
   return (
     <div className='space-y-2'>
       {message && (
-        <p role='status' className='text-sm'>
+        <p role={unsaved ? 'alert' : 'status'} className='text-sm'>
           {message}
         </p>
+      )}
+      {unsaved && (
+        <Button onClick={() => void act('save')}>{t('settings.ot.purchase_retry_save')}</Button>
       )}
       {order.phase === 'payment' && (
         <div className='flex flex-wrap gap-2'>

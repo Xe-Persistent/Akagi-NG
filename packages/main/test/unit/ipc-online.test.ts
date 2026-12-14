@@ -938,6 +938,44 @@ describe('the online IPC surface', () => {
       expect(engine.refreshInferenceSource).toHaveBeenCalledTimes(1);
     });
 
+    it('retries only the local write after a paid code has been spent', async () => {
+      const calls = stubFetch({
+        '/creem/create-checkout': { body: CHECKOUT },
+        '/creem/result': { body: { status: 'ready', code: 'SPENT-ONCE' } },
+        '/v3/redeem': () => {
+          vi.spyOn(safeStorage, 'encryptString').mockImplementationOnce(() => {
+            throw new Error('storage unavailable');
+          });
+          return { body: { key: KEY } };
+        },
+      });
+      await startPurchase();
+      const result = await invoke('online:poll-purchase');
+      expect(result).toMatchObject({ success: true, data: { status: 'unsaved', stored: false } });
+      expect(JSON.stringify(result)).not.toContain(KEY);
+      expect(await invoke('online:pending-purchase')).toEqual({
+        success: true,
+        data: { product: 'pro-30', phase: 'unsaved', canReopen: false },
+      });
+      expect((await invoke('online:take-voucher')).success).toBe(false);
+      expect((await invoke('online:reopen-purchase')).success).toBe(false);
+      expect(engine.refreshInferenceSource).not.toHaveBeenCalled();
+      expect(resetModels).not.toHaveBeenCalled();
+
+      expect(await invoke('online:poll-purchase')).toMatchObject({
+        success: true,
+        data: { status: 'ready', stored: true },
+      });
+      expect(calls.map((call) => new URL(call.url).pathname)).toEqual([
+        '/creem/create-checkout',
+        '/creem/result',
+        '/v3/redeem',
+      ]);
+      expect(readApiKey()).toBe(KEY);
+      expect(engine.refreshInferenceSource).toHaveBeenCalledOnce();
+      expect(resetModels).toHaveBeenCalledOnce();
+    });
+
     it('says so when there is no checkout to poll', async () => {
       const result = await invoke('online:poll-purchase');
 

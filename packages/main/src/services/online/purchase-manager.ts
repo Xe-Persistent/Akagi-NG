@@ -95,6 +95,9 @@ export class PurchaseManager {
     const session = this.loadPending();
     if (!session) return null;
     const { product, voucher } = session.order;
+    if (session.claimed && 'key' in session.claimed) {
+      return { product, phase: 'unsaved', canReopen: false };
+    }
     if (session.claimed || (voucher && session.polling)) {
       return { product, phase: 'collecting', canReopen: false };
     }
@@ -307,9 +310,14 @@ export class PurchaseManager {
   }
 
   private saveClaim({ key, status }: ClaimedPurchase): PollResult {
-    const keyChanged = this.saveIssuedKey(key);
-    logger.info('Purchase complete. The API key is stored.');
-    return { ...status, stored: true, keyChanged };
+    try {
+      const keyChanged = this.saveIssuedKey(key);
+      logger.info('Purchase complete. The API key is stored.');
+      return { ...status, stored: true, keyChanged };
+    } catch (error) {
+      logger.error('Could not save the purchased API key', error);
+      return { ...status, status: 'unsaved', stored: false };
+    }
   }
 
   private saveIssuedKey(key: string): boolean {

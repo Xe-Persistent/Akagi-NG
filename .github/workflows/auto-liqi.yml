@@ -4,6 +4,8 @@ on:
   schedule:
     - cron: '0 0 * * *'
   workflow_dispatch:
+  repository_dispatch:
+    types: [update_available]
 
 permissions:
   contents: write
@@ -17,8 +19,10 @@ jobs:
   auto-liqi:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout code
+      - name: Checkout master
         uses: actions/checkout@v7
+        with:
+          ref: master
 
       - name: Set up Node.js
         uses: actions/setup-node@v6
@@ -39,7 +43,7 @@ jobs:
         uses: peter-evans/create-pull-request@v8
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
-          base: ${{ github.ref_name }}
+          base: master
           branch: auto/liqi-${{ steps.extract.outputs.product_version }}
           delete-branch: true
           commit-message: |
@@ -61,6 +65,9 @@ jobs:
 
             Review the diff before merging: `assets/liqi.json` is the descriptor
             the bridge decodes every liqi frame with.
+          labels: |
+            automation
+            majsoul
           add-paths: |
             assets/liqi.json
             assets/liqi.meta.json

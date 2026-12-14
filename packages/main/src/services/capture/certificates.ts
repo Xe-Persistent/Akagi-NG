@@ -11,7 +11,7 @@ import { createLogger } from '../../logging/index.js';
 const logger = createLogger('Certificates');
 
 /** Where the MITM proxy keeps its CA, and the format each consumer needs. */
-export interface CertificatePaths {
+interface CertificatePaths {
   /** Private key, read by the proxy. */
   keyPath: string;
   /** PEM certificate, read by the proxy and by command-line tools. */

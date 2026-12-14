@@ -12,7 +12,9 @@ const logger = createLogger('ConnectionTracker');
 export class ConnectionTracker {
   private readonly activeConnections = new Set<string>();
 
-  constructor(private readonly engine: EngineService) {}
+  constructor(
+    private readonly engine: Pick<EngineService, 'clientConnected' | 'gameDisconnected'>,
+  ) {}
 
   public has(id: string): boolean {
     return this.activeConnections.has(id);

@@ -4,11 +4,7 @@ import * as mockttp from 'mockttp';
 import { createLogger } from '../../logging/index.js';
 import { bridgeManager } from '../../protocol/bridge-manager.js';
 import { getCertificatesDir } from '../../shared/paths.js';
-import {
-  isMajsoulUrl,
-  MAJSOUL_CLIENT_HOSTS,
-  MAJSOUL_DOMAINS,
-} from '../../shared/schema/platforms.js';
+import { MAJSOUL_CLIENT_HOSTS, MAJSOUL_DOMAINS } from '../../shared/schema/platforms.js';
 import type { EngineService } from '../engine/engine-service.js';
 import { getSettingsManager } from '../settings-manager.js';
 import { ensureCertificates } from './certificates.js';
@@ -17,6 +13,7 @@ import { ingestCapturedFrame } from './frame-ingest.js';
 import { isTelemetryBeacon, SLS_TLS_HOST } from './telemetry.js';
 
 const logger = createLogger('MITMProxy');
+const GAME_SOCKET_TAG = 'akagi-majsoul';
 
 /**
  * Only Majsoul hosts and the Aliyun SLS analytics host are decrypted. Everything
@@ -61,9 +58,9 @@ export function buildPassthroughOptions(upstream: string | undefined) {
  * without a completion check as single-use unless it is the last matching one,
  * so a second rule could not be relied on to fire.
  */
-export function buildRequestOptions(upstream: string | undefined) {
+export function buildRequestOptions(connection: ReturnType<typeof buildPassthroughOptions>) {
   return {
-    ...buildPassthroughOptions(upstream),
+    ...connection,
     beforeRequest: (req: mockttp.CompletedRequest) => {
       if (!isTelemetryBeacon(req.url)) return;
       // The query string is the payload; only the endpoint belongs in a log.
@@ -75,15 +72,6 @@ export function buildRequestOptions(upstream: string | undefined) {
 }
 
 /**
- * The lifecycle calls the proxy reports. Kept structural so a test can pass a
- * recorder instead of a real `ConnectionTracker`.
- */
-export interface SocketTracker {
-  onConnectionOpened(id: string): void;
-  onConnectionClosed(id: string): void;
-}
-
-/**
  * Wires the proxy's socket lifecycle to a connection tracker.
  *
  * `websocket-close` fires **only for a clean shutdown**; mockttp reports an
@@ -92,26 +80,28 @@ export interface SocketTracker {
  * exactly that case, so listening to `websocket-close` alone left the connection
  * state stuck at `connected` and no `disconnected`/`left_game` notice ever
  * reached the UI.
- *
- * Both events carry the same id as `websocket-request`, and each socket is
- * removed from `streams` on the way out, so the pair cannot report twice.
  */
 export async function trackGameSockets(
   server: Mockttp,
-  streams: Set<string>,
-  tracker: SocketTracker,
+  tracker: ConnectionTracker,
+  connection: ReturnType<typeof buildPassthroughOptions>,
 ): Promise<void> {
-  await server.on('websocket-request', (req) => {
-    if (!isMajsoulUrl(req.url)) return;
+  await server
+    .forAnyWebSocket()
+    .matching(({ url, tags }) => {
+      if (bridgeManager.getBridgeForUrl(url)) tags.push(GAME_SOCKET_TAG);
+      return true;
+    })
+    .thenPassThrough(connection);
 
-    logger.debug(`[MITM] WebSocket connection requested: ${req.url}`);
-    bridgeManager.getBridgeForUrl(req.url);
-    streams.add(req.id);
-    tracker.onConnectionOpened(req.id);
+  await server.on('websocket-accepted', ({ id, tags }) => {
+    if (!tags.includes(GAME_SOCKET_TAG)) return;
+    logger.debug(`[MITM] WebSocket connection accepted (${id})`);
+    tracker.onConnectionOpened(id);
   });
 
   const close = (id: string, how: 'closed' | 'aborted') => {
-    if (!streams.delete(id)) return;
+    if (!tracker.has(id)) return;
     logger.debug(`[MITM] WebSocket connection ${how} (${id})`);
     tracker.onConnectionClosed(id);
   };
@@ -124,8 +114,6 @@ export class MitmProxyManager {
   private server: Mockttp | null = null;
   /** Set while a start attempt is in flight, so concurrent callers share it. */
   private startTask: Promise<void> | null = null;
-  /** Majsoul websockets only; messages of other proxied sockets must not reach the bridge. */
-  private readonly majsoulStreams = new Set<string>();
   private readonly connectionTracker: ConnectionTracker;
 
   constructor(private engine: EngineService) {
@@ -154,6 +142,7 @@ export class MitmProxyManager {
     const { keyPath, pemPath } = await ensureCertificates(getCertificatesDir());
 
     const server = mockttp.getLocal({
+      recordTraffic: false,
       https: {
         keyPath,
         certPath: pemPath,
@@ -164,16 +153,12 @@ export class MitmProxyManager {
     try {
       // Game traffic can be chained through a proxy the user already runs.
       const connectionOptions = buildPassthroughOptions(settings.mitm.upstream);
-      const requestOptions = buildRequestOptions(settings.mitm.upstream);
-      const upstream = settings.mitm.upstream.trim();
-      if (upstream) {
-        logger.info(`Forwarding traffic through upstream proxy: ${upstream}`);
-      }
+      const requestOptions = buildRequestOptions(connectionOptions);
+      if (connectionOptions.proxyConfig)
+        logger.info('Forwarding traffic through an upstream proxy.');
 
       // Rules must be installed before the proxy accepts traffic.
-      await server.forAnyWebSocket().thenPassThrough(connectionOptions);
-
-      await trackGameSockets(server, this.majsoulStreams, this.connectionTracker);
+      await trackGameSockets(server, this.connectionTracker, connectionOptions);
 
       // Both directions of a Majsoul socket are parsed; nothing else is touched.
       await server.on('websocket-message-received', (msg) => void this.handleMessage(msg));
@@ -187,21 +172,18 @@ export class MitmProxyManager {
     } catch (error) {
       // The bind may have failed before the server acquired a listener.
       await server.stop().catch(() => undefined);
-      this.majsoulStreams.clear();
       this.connectionTracker.forceDisconnect();
       throw error;
     }
   }
 
   private async handleMessage(msg: mockttp.WebSocketMessage) {
-    if (!this.majsoulStreams.has(msg.streamId)) return;
+    if (!this.connectionTracker.has(msg.streamId)) return;
 
     const bridge = bridgeManager.getCurrentBridge();
     if (!bridge) return;
 
-    const dataBuffer =
-      typeof msg.content === 'string' ? Buffer.from(msg.content, 'utf8') : Buffer.from(msg.content);
-    await ingestCapturedFrame(this.engine, bridge, dataBuffer, 'MITM');
+    await ingestCapturedFrame(this.engine, bridge, Buffer.from(msg.content), 'MITM');
   }
 
   public async stop() {
@@ -211,7 +193,6 @@ export class MitmProxyManager {
     logger.info('Stopping MITM Proxy...');
     await this.server.stop();
     this.server = null;
-    this.majsoulStreams.clear();
     this.connectionTracker.forceDisconnect();
     logger.info('MITM Proxy stopped.');
   }

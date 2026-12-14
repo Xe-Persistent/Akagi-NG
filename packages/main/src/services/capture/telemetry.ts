@@ -11,10 +11,10 @@ const logger = createLogger('Telemetry');
  * whole query-string payload, so the domain is dropped outright rather than
  * matched by path.
  */
-export const SLS_HOST = 'log.aliyuncs.com';
+const SLS_HOST = 'log.aliyuncs.com';
 
 /** The SLS service domain as a Chromium match pattern. */
-export const SLS_URL_PATTERN = `*://*.${SLS_HOST}/*`;
+const SLS_URL_PATTERN = `*://*.${SLS_HOST}/*`;
 
 /** The host pattern mockttp needs to decrypt SLS requests in proxy mode. */
 export const SLS_TLS_HOST = `*.${SLS_HOST}`;

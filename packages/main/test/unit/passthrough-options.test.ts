@@ -6,7 +6,7 @@ import {
 } from '../../src/services/capture/mitm-proxy.js';
 
 function answerBeforeRequest(url: string) {
-  const { beforeRequest } = buildRequestOptions(undefined);
+  const { beforeRequest } = buildRequestOptions({});
   return beforeRequest({ url } as Parameters<typeof beforeRequest>[0]);
 }
 
@@ -50,7 +50,7 @@ describe('the request passthrough rule', () => {
   });
 
   it('keeps the upstream proxy configuration on the request leg', () => {
-    expect(buildRequestOptions('http://127.0.0.1:7890')).toMatchObject({
+    expect(buildRequestOptions(buildPassthroughOptions('http://127.0.0.1:7890'))).toMatchObject({
       proxyConfig: { proxyUrl: 'http://127.0.0.1:7890', noProxy: ['127.0.0.1', 'localhost'] },
     });
   });

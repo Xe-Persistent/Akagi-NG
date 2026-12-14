@@ -9,7 +9,7 @@ let server: mockttp.Mockttp;
 
 beforeAll(async () => {
   server = mockttp.getLocal();
-  await server.forAnyRequest().thenPassThrough(buildRequestOptions(undefined));
+  await server.forAnyRequest().thenPassThrough(buildRequestOptions({}));
   await server.start(0);
 });
 

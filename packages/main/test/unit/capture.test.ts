@@ -37,7 +37,7 @@ afterEach(() => {
 describe('tracking the game websockets', () => {
   it('reports the first connection only', () => {
     const engine = fakeEngine();
-    const tracker = new ConnectionTracker(asEngine(engine));
+    const tracker = new ConnectionTracker(engine);
 
     tracker.onConnectionOpened('a');
     tracker.onConnectionOpened('a');
@@ -48,7 +48,7 @@ describe('tracking the game websockets', () => {
 
   it('reports the last close only, with what the game said about ending', () => {
     const engine = fakeEngine();
-    const tracker = new ConnectionTracker(asEngine(engine));
+    const tracker = new ConnectionTracker(engine);
     bridgeThatEnded(true);
 
     tracker.onConnectionOpened('a');
@@ -62,7 +62,7 @@ describe('tracking the game websockets', () => {
 
   it('ignores a close for a socket it never opened', () => {
     const engine = fakeEngine();
-    const tracker = new ConnectionTracker(asEngine(engine));
+    const tracker = new ConnectionTracker(engine);
 
     tracker.onConnectionClosed('never-seen');
 
@@ -71,7 +71,7 @@ describe('tracking the game websockets', () => {
 
   it('ignores a repeated close', () => {
     const engine = fakeEngine();
-    const tracker = new ConnectionTracker(asEngine(engine));
+    const tracker = new ConnectionTracker(engine);
     bridgeThatEnded(false);
 
     tracker.onConnectionOpened('a');
@@ -83,7 +83,7 @@ describe('tracking the game websockets', () => {
 
   it('disconnects when the capture is torn down without close events', () => {
     const engine = fakeEngine();
-    const tracker = new ConnectionTracker(asEngine(engine));
+    const tracker = new ConnectionTracker(engine);
     bridgeThatEnded(false);
 
     tracker.onConnectionOpened('a');
@@ -98,7 +98,7 @@ describe('tracking the game websockets', () => {
 
   it('does nothing when there was nothing to tear down', () => {
     const engine = fakeEngine();
-    const tracker = new ConnectionTracker(asEngine(engine));
+    const tracker = new ConnectionTracker(engine);
 
     tracker.forceDisconnect();
 

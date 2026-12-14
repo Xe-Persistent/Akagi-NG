@@ -14,7 +14,7 @@ const STATUS_VARIANTS = {
   // The service has been down long enough for the breaker to hold calls back.
   // Same alarm colour as `failed`, pulsing to say it lasts until the backoff
   // expires rather than for the single decision it started on.
-  circuitOpen: 'animate-pulse bg-rose-500 shadow-rose-500/50',
+  circuitOpen: 'animate-flash bg-rose-500 shadow-rose-500/50',
   // One call failed, or the server disagreed: the online model stepped aside and
   // the local one covered this decision. Amber, not red -- it is a hiccup.
   fallback: 'bg-yellow-400 shadow-yellow-400/50',

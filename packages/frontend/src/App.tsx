@@ -1,7 +1,6 @@
 import 'react-toastify/dist/ReactToastify.css';
 
 import { lazy, Suspense, use, useEffect, useEffectEvent, useState } from 'react';
-import { HashRouter, Route, Routes } from 'react-router';
 import { ToastContainer } from 'react-toastify';
 
 import { notifyExitAnimationComplete } from '@/api/desktop';
@@ -65,7 +64,7 @@ function AppInner({ appDataPromise, isHud, isSplashActive, onReady }: AppInnerPr
   const data = use(appDataPromise);
   const { resolvedTheme } = useTheme();
 
-  // Reaching this effect means the routes below have rendered, which is exactly
+  // Reaching this effect means the page below has rendered, which is exactly
   // when the splash may go. `useEffectEvent` keeps the callback out of the deps,
   // so a new identity from the parent cannot re-fire it.
   const notifyReady = useEffectEvent(onReady);
@@ -82,14 +81,7 @@ function AppInner({ appDataPromise, isHud, isSplashActive, onReady }: AppInnerPr
 
   return (
     <SettingsProvider initialSettings={data.settings}>
-      <GameProvider>
-        <HashRouter>
-          <Routes>
-            <Route path='/' element={<Dashboard isSplashActive={isSplashActive} />} />
-            <Route path='/hud' element={<Hud />} />
-          </Routes>
-        </HashRouter>
-      </GameProvider>
+      <GameProvider>{isHud ? <Hud /> : <Dashboard isSplashActive={isSplashActive} />}</GameProvider>
 
       {/*
         Every window shares one renderer bundle, and a toast must reach whichever

@@ -23,7 +23,7 @@ export function ExitOverlay({ timing, onComplete }: ExitOverlayProps) {
     <div
       // Reduced motion is handled once in `index.css`: it collapses every
       // animation's duration, so no per-component opt-out is needed here.
-      className='fixed inset-0 z-exit flex flex-col items-center justify-center bg-white/30 backdrop-blur-xl animate-in fade-in-0 dark:bg-zinc-950/30'
+      className='fixed inset-0 z-exit flex animate-in flex-col items-center justify-center bg-white/30 backdrop-blur-xl fade-in-0 dark:bg-zinc-950/30'
       style={{ animationDuration: `${timing.fadeMs}ms` }}
     >
       <BrandMark className='mb-8' />

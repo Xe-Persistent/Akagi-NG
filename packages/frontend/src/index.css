@@ -1,6 +1,5 @@
 @import 'tailwindcss';
-
-@plugin 'tailwindcss-animate';
+@import 'tw-animate-css';
 
 @custom-variant dark (&:where(.dark, .dark *));
 
@@ -49,6 +48,15 @@
   --color-action-discard: hsl(var(--action-discard));
 
   --ease-premium: cubic-bezier(0.16, 1, 0.3, 1);
+
+  /**
+   * The alarm pulse on the model status dot, at twice the rate of Tailwind's own
+   * `animate-pulse`. It used to inherit its 0.5s period from `duration-500`,
+   * because `tailwindcss-animate` mapped `duration-*` onto `animation-duration`.
+   * Tailwind v4 sets only `transition-duration` there, and `animate-pulse` is
+   * hard-coded to 2s, so the period is named here rather than borrowed.
+   */
+  --animate-flash: flash 0.5s cubic-bezier(0.4, 0, 0.6, 1) infinite;
 
   /* Semantic z-index scale. */
   --z-index-base: 0;
@@ -437,5 +445,12 @@
   }
   100% {
     opacity: 0;
+  }
+}
+
+/** Twice the rate of Tailwind's `pulse`, for a state that needs to read as urgent. */
+@keyframes flash {
+  50% {
+    opacity: 0.5;
   }
 }

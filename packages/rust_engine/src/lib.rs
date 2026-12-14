@@ -5,7 +5,6 @@ extern crate napi_derive;
 
 pub mod action_codec;
 pub mod adapt;
-pub mod chankan;
 pub mod engine;
 pub mod mjai_compat;
 pub mod model;
@@ -47,9 +46,19 @@ pub struct JsAkagiEngine {
 #[napi]
 impl JsAkagiEngine {
     #[napi(constructor)]
-    pub fn new(model_bytes: Buffer, num_players: u8, seat: u8) -> Result<Self> {
-        let engine = engine::Engine::new(model_bytes.to_vec(), num_players, seat)
-            .map_err(|e| Error::from_reason(format!("Init failed: {}", e)))?;
+    pub fn new(
+        model_bytes: Buffer,
+        num_players: u8,
+        seat: u8,
+        can_rob_closed_kan: Option<bool>,
+    ) -> Result<Self> {
+        let engine = engine::Engine::with_closed_kan_rule(
+            model_bytes.to_vec(),
+            num_players,
+            seat,
+            can_rob_closed_kan.unwrap_or(true),
+        )
+        .map_err(|e| Error::from_reason(format!("Init failed: {}", e)))?;
         Ok(Self { inner: engine })
     }
 

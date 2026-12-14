@@ -11,7 +11,7 @@
 //! through the mjai bus and is applied via [`Engine::feed`], so applying it in
 //! `decide()` too would double-count.
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use riichienv_core::action::{Action, ActionType};
 use riichienv_core::parser::tid_to_mjai;
 use riichienv_core::replay::MjaiEvent;
@@ -99,8 +99,13 @@ pub struct Decision {
     /// can only play `action`.
     pub forced: bool,
     /// Riichi lookahead: the discards the model would pick right after
-    /// declaring riichi, best first. Only filled when riichi is one of
-    /// `candidates`, so the extra forward pass is never paid otherwise.
+    /// declaring riichi, best first.
+    ///
+    /// This is an **estimate of the hand after the declaration**, so it belongs
+    /// to the decision rather than to one row: it is filled whenever riichi is
+    /// *offered*, even when it ranks below a plain discard, and `candidates`
+    /// order does not change it. It costs one extra forward pass on a clone, so
+    /// it is skipped entirely when riichi is not in the ranking.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub riichi_lookahead: Vec<LookaheadCandidate>,
 }
@@ -138,7 +143,19 @@ pub struct Engine {
 impl Engine {
     /// Construct for `num_players`, loading weights from a safetensors buffer.
     pub fn new(model_bytes: Vec<u8>, num_players: u8, seat: u8) -> Result<Self> {
-        let rule = GameRule::default_tenhou();
+        Self::with_closed_kan_rule(model_bytes, num_players, seat, true)
+    }
+
+    pub(crate) fn with_closed_kan_rule(
+        model_bytes: Vec<u8>,
+        num_players: u8,
+        seat: u8,
+        can_rob_closed_kan: bool,
+    ) -> Result<Self> {
+        let rule = GameRule {
+            allows_ron_on_ankan_for_kokushi_musou: can_rob_closed_kan,
+            ..GameRule::default_tenhou()
+        };
         let model = Model::from_safetensors(model_bytes, num_players)?;
         let backend = if num_players == 3 {
             Backend::Three {
@@ -161,10 +178,11 @@ impl Engine {
 
     /// Reset to a fresh game while keeping the loaded weights.
     pub fn reset(&mut self) {
-        let rule = GameRule::default_tenhou();
         match &mut self.backend {
-            Backend::Four { state, .. } => **state = GameState::new(0, true, None, 0, rule),
-            Backend::Three { state, .. } => **state = GameState3P::new(0, true, None, 0, rule),
+            Backend::Four { state, .. } => **state = GameState::new(0, true, None, 0, state.rule),
+            Backend::Three { state, .. } => {
+                **state = GameState3P::new(0, true, None, 0, state.rule)
+            }
         }
         self.after_hora = false;
     }
@@ -193,41 +211,36 @@ impl Engine {
     /// log's `nukidora` has to be renamed to `kita` *before* serde sees it, or
     /// it deserializes into `MjaiEvent::Other` and the event is lost.
     pub fn feed(&mut self, ev: MjaiEvent) {
-        // The chankan check needs the kakan's actor/tile after the event is
-        // applied — `apply_mjai_event` consumes it.
-        let opponent_kakan = match &ev {
-            MjaiEvent::Kakan { actor, pai } if *actor as u8 != self.seat => {
-                Some((*actor as u8, pai.clone()))
-            }
-            _ => None,
-        };
-        // A win only sets "the hand is over"; whether that is true is decided by
-        // the event that follows, so the previous win is reviewed here.
-        let resumes = std::mem::take(&mut self.after_hora) && !crate::xuezhan::ends_round(&ev);
-        let (hora_scores, is_hora) = match &ev {
-            MjaiEvent::Hora { scores, .. } => (scores.clone(), true),
-            _ => (None, false),
-        };
-        self.after_hora = is_hora;
+        let ankan = matches!(ev, MjaiEvent::Ankan { .. });
         match &mut self.backend {
             Backend::Four { state, .. } => {
-                if resumes {
-                    crate::xuezhan::resume_after_hora(state);
-                }
+                crate::xuezhan::before_event(state, self.after_hora, &ev);
+                self.after_hora = matches!(ev, MjaiEvent::Hora { .. });
                 state.apply_mjai_event(ev);
-                // A win's scores are the table's own, and the crate ignores them
-                // whether or not the hand goes on.
-                crate::xuezhan::apply_hora_scores(state, hora_scores.as_deref());
-                if let Some((actor, pai)) = opponent_kakan {
-                    crate::chankan::open_on_kakan(state, actor, &pai, self.seat);
+                // 0.4.12 checks the river for kokushi, but skips missed wins.
+                if ankan {
+                    state.active_players.retain(|&seat| {
+                        let p = &state.players[seat as usize];
+                        !p.missed_agari_riichi && !p.missed_agari_doujun
+                    });
                 }
             }
             Backend::Three { state, .. } => {
                 let mut ev = ev;
                 sanitize_3p(&mut ev);
+                let kita = matches!(ev, MjaiEvent::Kita { .. });
                 state.apply_mjai_event(ev);
-                if let Some((actor, pai)) = opponent_kakan {
-                    crate::chankan::open_on_kakan_3p(state, actor, &pai, self.seat);
+                // The replay path supplies the ron target, but the observation
+                // still reads the previous discard instead of the exposed North.
+                if kita {
+                    if let Some(ron) = state.decision_points[self.seat as usize].first() {
+                        state.last_discard = ron.target.zip(ron.tile);
+                    }
+                } else if ankan {
+                    state.active_players.retain(|&seat| {
+                        let p = &state.players[seat as usize];
+                        !p.missed_agari_riichi && !p.missed_agari_doujun
+                    });
                 }
             }
         }
@@ -251,7 +264,7 @@ impl Engine {
     /// legal action (not our turn / nothing to respond to).
     pub fn decide(&mut self) -> Result<Option<Decision>> {
         let seat = self.seat;
-        let (mut ranked, logits, last_discarder, drawn, reach_pai, reach_ranked, forced) =
+        let (mut ranked, logits, last_discarder, drawn, chosen_reach_discard, reach_ranked, forced) =
             match &mut self.backend {
                 Backend::Four { state, model } => {
                     // `last_discard` is `(discarder_pid, tile)`.
@@ -277,7 +290,7 @@ impl Engine {
                     } else {
                         Vec::new()
                     };
-                    let reach_pai = if top.action_type == ActionType::Riichi {
+                    let chosen_reach_discard = if top.action_type == ActionType::Riichi {
                         reach_ranked.first().map(|(tile, _)| *tile)
                     } else {
                         None
@@ -287,7 +300,7 @@ impl Engine {
                         logits,
                         last_discarder,
                         drawn,
-                        reach_pai,
+                        chosen_reach_discard,
                         reach_ranked,
                         forced,
                     )
@@ -313,7 +326,7 @@ impl Engine {
                     } else {
                         Vec::new()
                     };
-                    let reach_pai = if top.action_type == ActionType::Riichi {
+                    let chosen_reach_discard = if top.action_type == ActionType::Riichi {
                         reach_ranked.first().map(|(tile, _)| *tile)
                     } else {
                         None
@@ -323,18 +336,14 @@ impl Engine {
                         logits,
                         last_discarder,
                         drawn,
-                        reach_pai,
+                        chosen_reach_discard,
                         reach_ranked,
                         forced,
                     )
                 }
             };
 
-        // An mjai `reach` must name the discard or autoplay stalls (Majsoul fuses
-        // declaring and discarding into one click). If the riichi-discard
-        // prediction failed, drop riichi from the ranking rather than emit a
-        // reach we cannot complete — the next-best action is a plain discard.
-        if reach_pai.is_none()
+        if chosen_reach_discard.is_none()
             && matches!(ranked.first(), Some((a, _)) if a.action_type == ActionType::Riichi)
         {
             ranked.retain(|(a, _)| a.action_type != ActionType::Riichi);
@@ -343,7 +352,8 @@ impl Engine {
             return Ok(None);
         }
 
-        let candidates = build_candidates(&ranked, seat, last_discarder, drawn, reach_pai);
+        let candidates =
+            build_candidates(&ranked, seat, last_discarder, drawn, chosen_reach_discard)?;
         let action = candidates[0].0.clone();
         Ok(Some(Decision {
             action,
@@ -378,22 +388,20 @@ impl Engine {
 }
 
 /// Map a ranked `(Action, prob)` list into displayable `(BotAction, prob)`
-/// candidates. The riichi-discard prediction is applied only to the top action
-/// (index 0) — predicting it for every runner-up would run the model N extra
-/// times for tiles that only decorate an alternative row.
+/// candidates.
 fn build_candidates(
     ranked: &[(Action, f32)],
     seat: u8,
     last_discarder: Option<u8>,
     drawn: Option<u8>,
-    reach_pai: Option<u8>,
-) -> Vec<(BotAction, f32)> {
+    chosen_reach_discard: Option<u8>,
+) -> Result<Vec<(BotAction, f32)>> {
     ranked
         .iter()
         .enumerate()
         .map(|(i, (a, p))| {
-            let rp = if i == 0 { reach_pai } else { None };
-            (build_bot_action(a, seat, last_discarder, drawn, rp), *p)
+            let reach = if i == 0 { chosen_reach_discard } else { None };
+            Ok((build_bot_action(a, seat, last_discarder, drawn, reach)?, *p))
         })
         .collect()
 }
@@ -454,59 +462,56 @@ fn lookahead_from_ranked(ranked: Vec<(Action, f32)>) -> Vec<(u8, f32)> {
 /// needs) into a [`BotAction`].
 ///
 /// `last_discarder` is a **seat id**, taken from `GameState::last_discard.0`.
-/// It becomes the `target` of every claim (pon/chi/daiminkan) and of a ron —
-/// mjai consumers use it to identify the losing seat, so feeding a tile id here
-/// produces an out-of-range seat.
+/// It identifies the seat targeted by a call. Ron carries its own payer because
+/// a North extraction can be robbed without a preceding discard.
 fn build_bot_action(
     a: &Action,
     seat: u8,
     last_discarder: Option<u8>,
     drawn: Option<u8>,
-    reach_pai: Option<u8>,
-) -> BotAction {
+    chosen_reach_discard: Option<u8>,
+) -> Result<BotAction> {
     let consumed = |a: &Action| a.consume_tiles.iter().map(|&t| tid_to_mjai(t)).collect();
-    let target = last_discarder.unwrap_or(0);
-    match a.action_type {
-        ActionType::Discard => match a.tile {
-            Some(t) => BotAction::Dahai {
-                pai: tid_to_mjai(t),
-                tsumogiri: drawn == Some(t),
-            },
-            None => BotAction::Pass,
+    let target = || last_discarder.context("Call without a discarder");
+    let pai = || a.tile.map(tid_to_mjai).context("Action without a tile");
+    Ok(match a.action_type {
+        ActionType::Discard => BotAction::Dahai {
+            pai: pai()?,
+            tsumogiri: drawn == a.tile,
         },
         ActionType::Riichi => BotAction::Reach {
-            pai: reach_pai.map(tid_to_mjai).unwrap_or_default(),
+            pai: chosen_reach_discard.map(tid_to_mjai).unwrap_or_default(),
         },
         ActionType::Pon => BotAction::Pon {
-            target,
-            pai: a.tile.map(tid_to_mjai).unwrap_or_default(),
+            target: target()?,
+            pai: pai()?,
             consumed: consumed(a),
         },
         ActionType::Chi => BotAction::Chi {
-            target,
-            pai: a.tile.map(tid_to_mjai).unwrap_or_default(),
+            target: target()?,
+            pai: pai()?,
             consumed: consumed(a),
         },
         ActionType::Daiminkan => BotAction::Daiminkan {
-            target,
-            pai: a.tile.map(tid_to_mjai).unwrap_or_default(),
+            target: target()?,
+            pai: pai()?,
             consumed: consumed(a),
         },
         ActionType::Ankan => BotAction::Ankan {
             consumed: consumed(a),
         },
         ActionType::Kakan => BotAction::Kakan {
-            pai: a.tile.map(tid_to_mjai).unwrap_or_default(),
+            pai: pai()?,
             consumed: consumed(a),
         },
         ActionType::Tsumo => BotAction::Hora { target: seat },
         ActionType::Ron => BotAction::Hora {
-            target: last_discarder.unwrap_or(seat),
+            target: a.target.context("Ron without a payer")?,
         },
         ActionType::KyushuKyuhai => BotAction::Kyushu,
         ActionType::Kita => BotAction::Kita,
         ActionType::Pass => BotAction::Pass,
-    }
+    })
 }
 
 #[cfg(test)]
@@ -524,9 +529,8 @@ mod tests {
 
     // ---------- `build_bot_action` field mapping (pure) ----------
 
-    /// Every claim and a ron carry the **discarder's seat** as `target`.
     #[test]
-    fn claims_and_ron_target_the_discarder_seat() {
+    fn calls_target_the_discarder_and_ron_uses_the_actual_payer() {
         let discarder = Some(3u8);
         let seat = 0u8;
 
@@ -538,7 +542,7 @@ mod tests {
             None,
         );
         assert_eq!(
-            pon,
+            pon.unwrap(),
             BotAction::Pon {
                 target: 3,
                 pai: "2m".into(),
@@ -553,7 +557,7 @@ mod tests {
             None,
             None,
         );
-        assert!(matches!(chi, BotAction::Chi { target: 3, .. }));
+        assert!(matches!(chi.unwrap(), BotAction::Chi { target: 3, .. }));
 
         let kan = build_bot_action(
             &act(ActionType::Daiminkan, Some(4), vec![5, 6, 7]),
@@ -562,20 +566,21 @@ mod tests {
             None,
             None,
         );
-        assert!(matches!(kan, BotAction::Daiminkan { target: 3, .. }));
+        assert!(matches!(
+            kan.unwrap(),
+            BotAction::Daiminkan { target: 3, .. }
+        ));
 
         let ron = build_bot_action(
-            &act(ActionType::Ron, None, vec![]),
+            &act(ActionType::Ron, None, vec![]).with_target(1),
             seat,
             discarder,
             None,
             None,
         );
-        assert_eq!(ron, BotAction::Hora { target: 3 });
+        assert_eq!(ron.unwrap(), BotAction::Hora { target: 1 });
     }
 
-    /// A tsumo is a self-target hora; a ron with no recorded discarder degrades
-    /// to self rather than an out-of-range seat.
     #[test]
     fn tsumo_targets_self() {
         let seat = 2u8;
@@ -586,11 +591,22 @@ mod tests {
             None,
             None,
         );
-        assert_eq!(tsumo, BotAction::Hora { target: seat });
+        assert_eq!(tsumo.unwrap(), BotAction::Hora { target: seat });
+    }
 
-        let ron_no_discarder =
-            build_bot_action(&act(ActionType::Ron, None, vec![]), seat, None, None, None);
-        assert_eq!(ron_no_discarder, BotAction::Hora { target: seat });
+    #[test]
+    fn missing_targets_and_tiles_cannot_become_actions() {
+        for kind in [
+            ActionType::Ron,
+            ActionType::Pon,
+            ActionType::Chi,
+            ActionType::Daiminkan,
+        ] {
+            let claim = act(kind, Some(4), vec![]);
+            assert!(build_bot_action(&claim, 2, None, None, None).is_err());
+        }
+        let discard = act(ActionType::Discard, None, vec![]);
+        assert!(build_bot_action(&discard, 2, None, None, None).is_err());
     }
 
     #[test]
@@ -598,7 +614,7 @@ mod tests {
         let drawn = Some(88u8); // 5sr
         let a = act(ActionType::Discard, Some(88), vec![]);
         assert_eq!(
-            build_bot_action(&a, 0, None, drawn, None),
+            build_bot_action(&a, 0, None, drawn, None).unwrap(),
             BotAction::Dahai {
                 pai: "5sr".into(),
                 tsumogiri: true
@@ -606,7 +622,7 @@ mod tests {
         );
         let a = act(ActionType::Discard, Some(0), vec![]);
         assert_eq!(
-            build_bot_action(&a, 0, None, drawn, None),
+            build_bot_action(&a, 0, None, drawn, None).unwrap(),
             BotAction::Dahai {
                 pai: "1m".into(),
                 tsumogiri: false
@@ -623,7 +639,8 @@ mod tests {
                 Some(2),
                 None,
                 None
-            ),
+            )
+            .unwrap(),
             BotAction::Ankan {
                 consumed: vec!["1m".into(), "1m".into(), "1m".into(), "1m".into()],
             }
@@ -636,7 +653,7 @@ mod tests {
                 None,
                 None
             ),
-            BotAction::Kakan { .. }
+            Ok(BotAction::Kakan { .. })
         ));
         assert_eq!(
             build_bot_action(
@@ -645,15 +662,16 @@ mod tests {
                 None,
                 None,
                 None
-            ),
+            )
+            .unwrap(),
             BotAction::Kyushu
         );
         assert_eq!(
-            build_bot_action(&act(ActionType::Kita, None, vec![]), 0, None, None, None),
+            build_bot_action(&act(ActionType::Kita, None, vec![]), 0, None, None, None).unwrap(),
             BotAction::Kita
         );
         assert_eq!(
-            build_bot_action(&act(ActionType::Pass, None, vec![]), 0, None, None, None),
+            build_bot_action(&act(ActionType::Pass, None, vec![]), 0, None, None, None).unwrap(),
             BotAction::Pass
         );
     }
@@ -662,7 +680,7 @@ mod tests {
     fn riichi_carries_the_predicted_discard() {
         let a = act(ActionType::Riichi, None, vec![]);
         assert_eq!(
-            build_bot_action(&a, 0, None, None, Some(36)),
+            build_bot_action(&a, 0, None, None, Some(36)).unwrap(),
             BotAction::Reach { pai: "1p".into() }
         );
     }

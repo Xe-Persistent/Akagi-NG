@@ -10,7 +10,7 @@
 export declare const __napiBindingTarget: 'native' | 'wasm32-wasi' | 'wasm32-wasip1'
 
 export declare class AkagiEngine {
-  constructor(modelBytes: Buffer, numPlayers: number, seat: number)
+  constructor(modelBytes: Buffer, numPlayers: number, seat: number, canRobClosedKan?: boolean | undefined | null)
   reset(): void
   setSeat(seat: number): void
   feedLine(line: string): boolean

@@ -10,7 +10,7 @@ use anyhow::{Context, Result};
 
 use crate::engine::Engine;
 
-fn model_path(num_players: u8) -> PathBuf {
+pub(crate) fn model_path(num_players: u8) -> PathBuf {
     let name = if num_players == 3 {
         "akagi3p.safetensors"
     } else {

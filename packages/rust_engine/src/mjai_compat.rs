@@ -268,12 +268,13 @@ mod tests {
         ));
     }
 
-    /// Regression: riichienv types `start_game.id` as an optional **string**, so
-    /// the numeric seat the bridge used to put there failed to deserialize and
-    /// the engine dropped the whole event ("Engine ignored event: start_game").
+    /// Older captures used the numeric seat before the bridge sent it separately.
     #[test]
-    fn start_game_with_a_numeric_id_is_dropped() {
-        assert!(parse_line(r#"{"type":"start_game","id":0,"is_3p":false}"#, 4).is_none());
+    fn start_game_accepts_legacy_numeric_ids() {
+        assert!(matches!(
+            parse_line(r#"{"type":"start_game","id":0,"is_3p":false}"#, 4),
+            Some(MjaiEvent::StartGame { id: Some(id), .. }) if id == "0"
+        ));
     }
 
     /// `parse_line` also applies the sanma truncation, and skips the lines every

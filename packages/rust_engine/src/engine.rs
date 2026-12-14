@@ -747,7 +747,7 @@ mod tests {
     }
 
     /// The spelling the bridge now emits on the live path: mjai 3p `kita`.
-    /// `normalize_line` leaves it alone and riichienv parses it natively.
+    /// `parse_line` passes it through untouched.
     #[test]
     fn feed_line_accepts_the_live_kita_spelling() {
         let h = r#"["1m","9m","1p","2p","3p","4p","5p","6p","7p","8p","9p","N","N"]"#;

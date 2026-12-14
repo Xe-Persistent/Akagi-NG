@@ -50,7 +50,9 @@ export class DashboardWindow {
     });
     this.window = window;
 
-    window.once('ready-to-show', () => window.show());
+    window.once('ready-to-show', () => {
+      if (isSafeWindow(window)) window.show();
+    });
     forwardRendererConsole(window, 'Dashboard');
     this.registerWindowEvents(window);
 
@@ -85,7 +87,7 @@ export class DashboardWindow {
     });
 
     window.on('closed', () => {
-      this.window = null;
+      if (this.window === window) this.window = null;
     });
 
     window.on('maximize', () => safeSend(window, 'window-state-changed', true));
@@ -93,18 +95,16 @@ export class DashboardWindow {
   }
 
   private async load(window: BrowserWindow) {
-    if (!app.isPackaged) {
-      await window.loadURL(DEV_SERVER_URL).catch((err: Error) => {
-        logger.error(`Failed to load Dashboard in dev mode: ${err.message}`);
-      });
-      if (isSafeWindow(window)) {
-        window.webContents.openDevTools();
+    try {
+      if (app.isPackaged) {
+        await window.loadFile(getRendererPath('index.html'));
+      } else {
+        await window.loadURL(DEV_SERVER_URL);
+        if (isSafeWindow(window)) window.webContents.openDevTools();
       }
-      return;
+    } catch (error) {
+      logger.error('Failed to load dashboard:', error);
+      if (isSafeWindow(window)) window.destroy();
     }
-
-    await window.loadFile(getRendererPath('index.html')).catch((err: Error) => {
-      logger.error(`Failed to load Dashboard: ${err.message}`);
-    });
   }
 }

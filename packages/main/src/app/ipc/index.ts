@@ -16,7 +16,7 @@ export function registerIpcHandlers(
   mitmProxyManager: MitmProxyManager,
   updaterManager: UpdaterManager,
 ) {
-  registerWindowHandlers(windowManager);
+  registerWindowHandlers(windowManager, mitmProxyManager);
   registerSettingsHandlers(mitmProxyManager, windowManager, engine);
   registerOnlineHandlers(engine);
   registerSystemHandlers(updaterManager);

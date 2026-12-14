@@ -1,3 +1,5 @@
+import { isRecord } from '../../shared/utils.js';
+
 /** What the renderer asks for when it opens the game window. */
 export interface GameWindowOptions {
   url?: string;
@@ -25,11 +27,13 @@ const PROXY_ERROR_CODES = new Set(['ERR_PROXY_CONNECTION_FAILED', 'ERR_TUNNEL_CO
  * so the window's own state is what separates the two.
  */
 export function classifyLoadFailure(
-  error: { code?: string; errno?: number },
-  state: { closing: boolean; destroyed: boolean },
+  error: unknown,
+  state: { closing: boolean; destroyed: boolean; setup?: GameLaunchFailure },
 ): GameLaunchFailure | null {
   if (state.closing || state.destroyed) return null;
+  if (state.setup) return state.setup;
+  if (!isRecord(error)) return 'url';
   if (error.code === 'ERR_ABORTED' || error.errno === -3) return null;
 
-  return error.code !== undefined && PROXY_ERROR_CODES.has(error.code) ? 'proxy' : 'url';
+  return typeof error.code === 'string' && PROXY_ERROR_CODES.has(error.code) ? 'proxy' : 'url';
 }

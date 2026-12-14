@@ -42,6 +42,7 @@ describe('the HUD window', () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    vi.restoreAllMocks();
     app.isPackaged = true;
   });
 
@@ -105,19 +106,39 @@ describe('the HUD window', () => {
     expect(created(window).callsTo('loadURL')).toEqual([[DEV_HUD_URL]]);
   });
 
-  it('survives a hud that fails to load', async () => {
-    const original = BrowserWindow.prototype.loadFile;
-    BrowserWindow.prototype.loadFile = async () => {
-      throw new Error('ERR_FILE_NOT_FOUND');
-    };
+  it('discards a failed preload and retries with a fresh HUD', async () => {
+    vi.spyOn(BrowserWindow.prototype, 'loadFile').mockRejectedValueOnce(
+      new Error('ERR_FILE_NOT_FOUND'),
+    );
+    const { window } = hud();
+    await window.ensure();
+    expect(window.get()).toBeNull();
+    expect(BrowserWindow.getAllWindows()[0]?.isDestroyed()).toBe(true);
+    expect(await window.setVisible(true)).toBe(true);
+    expect(created(window).isVisible()).toBe(true);
+  });
 
-    try {
-      const { window } = hud();
-      await expect(window.ensure()).resolves.toBeUndefined();
-      expect(window.get()).not.toBeNull();
-    } finally {
-      BrowserWindow.prototype.loadFile = original;
-    }
+  it('waits for the preload before showing the HUD and reports a failed toggle', async () => {
+    const load = Promise.withResolvers<void>();
+    vi.spyOn(BrowserWindow.prototype, 'loadFile').mockReturnValueOnce(load.promise);
+    const { window, visibility } = hud();
+    const preload = window.ensure();
+    const opened = created(window);
+    const toggle = window.setVisible(true);
+    await Promise.resolve();
+    expect(opened.isVisible()).toBe(false);
+    load.reject(new Error('ERR_FILE_NOT_FOUND'));
+    await preload;
+    expect(await toggle).toBe(false);
+    expect(visibility).toEqual([false]);
+    expect(opened.callsTo('show')).toEqual([]);
+    expect(window.get()).toBeNull();
+  });
+
+  it('does not create a window to hide it', async () => {
+    const { window } = hud();
+    expect(await window.setVisible(false)).toBe(true);
+    expect(window.get()).toBeNull();
   });
 
   describe('showing and hiding', () => {

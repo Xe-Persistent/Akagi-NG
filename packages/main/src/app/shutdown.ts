@@ -64,9 +64,7 @@ export class ShutdownCoordinator {
 
     const dashboard = this.windowManager.getMainWindow();
     const animatedDashboard =
-      isSafeWindow(dashboard) && dashboard.isVisible() && !dashboard.isMinimized()
-        ? dashboard
-        : null;
+      dashboard && dashboard.isVisible() && !dashboard.isMinimized() ? dashboard : null;
 
     try {
       await Promise.all([
@@ -110,9 +108,10 @@ export class ShutdownCoordinator {
     try {
       stopMockStream();
       await this.mitmProxy.stop();
-      this.engine.stop();
     } catch (error) {
-      logger.error('Error during shutdown:', error);
+      logger.error('Error stopping capture:', error);
+    } finally {
+      this.engine.stop();
     }
   }
 }

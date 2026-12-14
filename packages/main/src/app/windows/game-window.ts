@@ -13,6 +13,7 @@ import { GAME_WINDOW_HEIGHT, GAME_WINDOW_WIDTH } from '../../shared/constants.js
 import { isSafeWindow } from '../../shared/utils.js';
 import {
   classifyLoadFailure,
+  type GameLaunchFailure,
   type GameLaunchResult,
   type GameWindowOptions,
 } from './game-launch.js';
@@ -22,6 +23,7 @@ const logger = createLogger('GameWindow');
 /** Hosts the game client and wires whichever capture path is configured. */
 export class GameWindow {
   private window: BrowserWindow | null = null;
+  private opening: Promise<GameLaunchResult> | null = null;
   private gameHandler: GameHandler | null = null;
 
   constructor(private readonly engine: EngineService) {}
@@ -33,10 +35,10 @@ export class GameWindow {
   public async open({ url, useMitm }: GameWindowOptions): Promise<GameLaunchResult> {
     const existing = this.get();
     if (existing) {
+      if (this.opening) return this.opening;
       existing.focus();
       return { ok: true };
     }
-    this.window = null; // Drop a zombie reference before creating a new window
 
     if (!url) {
       logger.warn('No URL provided for the game window.');
@@ -58,52 +60,52 @@ export class GameWindow {
     });
     this.window = window;
 
-    /**
-     * Closing the window cancels the navigation in flight, which Electron
-     * reports as a load failure. The user closing a window they just opened is
-     * not an error, so the load below needs to know it is being torn down.
-     */
-    let closing = false;
-
-    window.on('close', () => {
-      closing = true;
+    window.on('closed', () => {
+      if (this.window !== window) return;
+      this.window = null;
+      this.opening = null;
       this.gameHandler?.detach();
       this.gameHandler = null;
     });
 
-    window.on('closed', () => {
-      this.window = null;
-    });
-
-    this.registerWindowEvents(window);
-    hardenGameSession(window);
-    await this.syncProxy(useMitm ?? false);
-
+    this.opening = this.initialize(window, url, useMitm ?? false);
     try {
+      return await this.opening;
+    } finally {
+      if (this.window === window) this.opening = null;
+    }
+  }
+
+  private async initialize(
+    window: BrowserWindow,
+    url: string,
+    useMitm: boolean,
+  ): Promise<GameLaunchResult> {
+    // Closing a window cancels navigation before Electron marks it destroyed.
+    let closing = false;
+    window.on('close', () => {
+      closing = true;
+    });
+    let setup: GameLaunchFailure | undefined = 'url';
+    try {
+      this.registerWindowEvents(window);
+      hardenGameSession(window);
+      if (useMitm) setup = 'proxy';
+      await this.syncProxy(useMitm);
+      if (closing || this.get() !== window) return { ok: true };
+      setup = undefined;
       await window.loadURL(url);
       return { ok: true };
-    } catch (err) {
-      const error = err as { code?: string; errno?: number; message?: string };
-      const failure = classifyLoadFailure(error, { closing, destroyed: window.isDestroyed() });
-
-      if (!failure) {
-        logger.info(
-          `Navigation to ${url} ended early: the window was closed or the page moved on.`,
-        );
-        return { ok: true };
-      }
-
-      if (failure === 'proxy') {
-        logger.error(`The game window could not reach the MITM proxy: ${error.message}`);
-      } else {
-        logger.error(`Failed to load game URL: ${error.message ?? 'Unknown Error'}`);
-      }
-
-      if (isSafeWindow(this.window)) {
-        this.window.close();
-      }
-      this.window = null;
-      return { ok: false, reason: failure };
+    } catch (error) {
+      const reason = classifyLoadFailure(error, {
+        closing,
+        destroyed: window.isDestroyed(),
+        setup,
+      });
+      if (!reason) return { ok: true };
+      logger.error(`Failed to open the game window (${reason}):`, error);
+      window.destroy();
+      return { ok: false, reason };
     }
   }
 
@@ -118,16 +120,16 @@ export class GameWindow {
     if (!window) return;
 
     logger.info(`Applying game proxy settings (mitm: ${useMitm})`);
+    await (useMitm ? routeThroughMitmProxy(window) : routeDirect(window));
+    if (this.get() !== window) return;
+
     if (useMitm) {
       this.gameHandler?.detach();
       this.gameHandler = null;
-      await routeThroughMitmProxy(window);
-      return;
-    }
-
-    await routeDirect(window);
-    if (!this.gameHandler) {
-      this.attachGameHandler(window);
+    } else if (!this.gameHandler) {
+      const handler = new GameHandler(window.webContents, this.engine);
+      handler.attach();
+      this.gameHandler = handler;
     }
   }
 
@@ -150,20 +152,5 @@ export class GameWindow {
         event.preventDefault();
       }
     });
-  }
-
-  /**
-   * The debugger API must be attached before the page loads, otherwise the first
-   * websocket frames are missed.
-   */
-  private attachGameHandler(window: BrowserWindow) {
-    try {
-      if (window.webContents.isDestroyed()) return;
-
-      this.gameHandler = new GameHandler(window.webContents, this.engine);
-      this.gameHandler.attach();
-    } catch (err) {
-      logger.error('Failed to attach GameHandler:', err);
-    }
   }
 }

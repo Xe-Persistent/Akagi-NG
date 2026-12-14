@@ -19,6 +19,7 @@ const logger = createLogger('HudWindow');
 /** The always-on-top overlay window that shows the recommendations. */
 export class HudWindow {
   private window: BrowserWindow | null = null;
+  private loading: Promise<void> | null = null;
   private lastPosition: { x: number; y: number } | null = null;
 
   constructor(
@@ -33,6 +34,7 @@ export class HudWindow {
 
   /** Creates the overlay if needed; the window is created hidden and preloaded. */
   public async ensure(): Promise<void> {
+    if (this.loading) return this.loading;
     if (this.get()) return;
 
     const { width } = screen.getPrimaryDisplay().workAreaSize;
@@ -59,32 +61,44 @@ export class HudWindow {
     });
     this.window = window;
 
-    // Stay above fullscreen games and on every virtual desktop.
-    window.setAlwaysOnTop(true, 'screen-saver');
-    window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
-    window.setAspectRatio(16 / 9);
-
-    forwardRendererConsole(window, 'HUD');
     this.registerWindowEvents(window);
-
-    const load = app.isPackaged
-      ? window.loadFile(getRendererPath('index.html'), { hash: '/hud' })
-      : window.loadURL(DEV_HUD_URL);
-    await load.catch((err: Error) => logger.error('Failed to load HUD:', err));
+    const task = this.load(window);
+    this.loading = task;
+    await task;
+    if (this.loading === task) this.loading = null;
   }
 
-  public async setVisible(visible: boolean): Promise<void> {
+  private async load(window: BrowserWindow) {
+    try {
+      window.setAlwaysOnTop(true, 'screen-saver');
+      window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+      window.setAspectRatio(16 / 9);
+      forwardRendererConsole(window, 'HUD');
+      if (app.isPackaged) {
+        await window.loadFile(getRendererPath('index.html'), { hash: '/hud' });
+      } else {
+        await window.loadURL(DEV_HUD_URL);
+      }
+    } catch (error) {
+      logger.error('Failed to load HUD:', error);
+      if (isSafeWindow(window)) window.destroy();
+    }
+  }
+
+  public async setVisible(visible: boolean): Promise<boolean> {
+    if (!visible && !this.get()) return true;
     await this.ensure();
-
     const window = this.get();
-    if (!window) return;
-
     if (!visible) {
-      if (window.isVisible()) {
+      if (window?.isVisible()) {
         window.hide();
         this.onVisibilityChanged(false);
       }
-      return;
+      return true;
+    }
+    if (!window) {
+      this.onVisibilityChanged(false);
+      return false;
     }
 
     if (!window.isVisible()) {
@@ -99,6 +113,7 @@ export class HudWindow {
     }
     window.focus();
     this.onVisibilityChanged(true);
+    return true;
   }
 
   private registerWindowEvents(window: BrowserWindow) {
@@ -118,7 +133,10 @@ export class HudWindow {
     });
 
     window.on('closed', () => {
-      this.window = null;
+      if (this.window === window) {
+        this.window = null;
+        this.loading = null;
+      }
     });
   }
 }

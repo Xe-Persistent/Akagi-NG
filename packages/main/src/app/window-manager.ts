@@ -62,12 +62,12 @@ export class WindowManager {
 
   public async createDashboardWindow(): Promise<void> {
     await this.dashboard.show();
-    // Preload the overlay so showing it later is instant.
-    await this.hud.ensure();
+    // Preload the overlay only for a dashboard that actually opened.
+    if (this.getMainWindow()) await this.hud.ensure();
   }
 
-  public async toggleHudWindow(show: boolean): Promise<void> {
-    await this.hud.setVisible(show);
+  public toggleHudWindow(show: boolean): Promise<boolean> {
+    return this.hud.setVisible(show);
   }
 
   public async createGameWindow(options: GameWindowOptions): Promise<GameLaunchResult> {

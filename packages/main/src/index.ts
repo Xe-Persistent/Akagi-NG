@@ -12,6 +12,7 @@ import { MitmProxyManager } from './services/capture/mitm-proxy.js';
 import { EngineService } from './services/engine/engine-service.js';
 import { startMockStream } from './services/mock/stream.js';
 import { getSettingsManager } from './services/settings-manager.js';
+import { errorMessage } from './shared/errors.js';
 import { getProjectRoot } from './shared/paths.js';
 import { anonymizeUserAgent } from './shared/user-agent.js';
 
@@ -69,12 +70,25 @@ process.on('unhandledRejection', (reason) => {
 
 void app.whenReady().then(async () => {
   // The settings own the log level and the proxy config, so they load first.
-  setLogLevel(getSettingsManager().getSettings().log_level);
+  try {
+    setLogLevel(getSettingsManager().getSettings().log_level);
+  } catch (error) {
+    logger.error('Failed to load settings:', error);
+    dialog.showErrorBox('Failed to load settings', errorMessage(error));
+    app.quit();
+    return;
+  }
   registerIpcHandlers(windowManager, engineService, mitmProxyManager, updaterManager);
 
   // A mock run reads canned scenarios and captures nothing.
   if (!isMockRun) {
-    await mitmProxyManager.start();
+    try {
+      await mitmProxyManager.start();
+    } catch (error) {
+      // Keep the dashboard available so the user can change the port or mode.
+      logger.error('Failed to start MITM proxy:', error);
+      dialog.showErrorBox('Failed to start MITM proxy', errorMessage(error));
+    }
   }
 
   windowManager.setupTray(() => updaterManager.checkForUpdates());

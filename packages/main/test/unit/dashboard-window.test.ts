@@ -121,21 +121,16 @@ describe('the dashboard window', () => {
     expect(created(dashboard).webContents.devToolsOpened).toBe(1);
   });
 
-  it('survives a renderer that fails to load', async () => {
-    const original = BrowserWindow.prototype.loadFile;
-    BrowserWindow.prototype.loadFile = async () => {
-      throw new Error('ERR_FILE_NOT_FOUND');
-    };
-
-    try {
-      const dashboard = dashboardWindow();
-      // The failure is logged, not thrown: a bad build must not stop the app
-      // from opening a window at all.
-      await expect(dashboard.show()).resolves.toBeUndefined();
-      expect(dashboard.get()).not.toBeNull();
-    } finally {
-      BrowserWindow.prototype.loadFile = original;
-    }
+  it('discards a failed renderer and permits a later retry', async () => {
+    vi.spyOn(BrowserWindow.prototype, 'loadFile').mockRejectedValueOnce(
+      new Error('ERR_FILE_NOT_FOUND'),
+    );
+    const dashboard = dashboardWindow();
+    await dashboard.show();
+    expect(dashboard.get()).toBeNull();
+    expect(BrowserWindow.getAllWindows()[0]?.isDestroyed()).toBe(true);
+    await dashboard.show();
+    expect(dashboard.get()).not.toBeNull();
   });
 
   it('hides instead of closing while the app is not quitting', async () => {

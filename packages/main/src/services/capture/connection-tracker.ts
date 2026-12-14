@@ -14,9 +14,11 @@ export class ConnectionTracker {
 
   constructor(private readonly engine: EngineService) {}
 
-  public onConnectionOpened(id: string) {
-    if (this.activeConnections.has(id)) return;
+  public has(id: string): boolean {
+    return this.activeConnections.has(id);
+  }
 
+  public onConnectionOpened(id: string) {
     const isFirstConnection = this.activeConnections.size === 0;
     this.activeConnections.add(id);
 
@@ -27,12 +29,7 @@ export class ConnectionTracker {
   }
 
   public onConnectionClosed(id: string) {
-    if (!this.activeConnections.delete(id)) return;
-    if (this.activeConnections.size > 0) return;
-
-    const gameEnded = bridgeManager.getCurrentBridge()?.gameEnded ?? false;
-    logger.info(`All game connections closed (game ended: ${gameEnded})`);
-    this.engine.gameDisconnected(gameEnded);
+    if (this.activeConnections.delete(id) && this.activeConnections.size === 0) this.disconnected();
   }
 
   /**
@@ -43,7 +40,12 @@ export class ConnectionTracker {
     if (this.activeConnections.size === 0) return;
 
     this.activeConnections.clear();
+    this.disconnected();
+  }
+
+  private disconnected() {
     const gameEnded = bridgeManager.getCurrentBridge()?.gameEnded ?? false;
+    logger.info(`All game connections closed (game ended: ${gameEnded})`);
     this.engine.gameDisconnected(gameEnded);
   }
 }

@@ -87,25 +87,21 @@ async function createCertificates(certsDir: string): Promise<CertificatePaths> {
  * be used to bypass verification for anyone else.
  */
 export async function trustOurProxy(session: Session, certsDir: string): Promise<void> {
-  try {
-    const { pemPath } = await ensureCertificates(certsDir);
-    const ca = new X509Certificate(readFileSync(pemPath));
+  const { pemPath } = await ensureCertificates(certsDir);
+  const ca = new X509Certificate(readFileSync(pemPath));
 
-    session.setCertificateVerifyProc((request, callback) => {
-      try {
-        const leaf = new X509Certificate(request.certificate.data);
-        if (leaf.checkIssued(ca) && leaf.verify(ca.publicKey)) {
-          callback(0);
-          return;
-        }
-      } catch {
-        // Unreadable certificate: let Chromium decide.
+  session.setCertificateVerifyProc((request, callback) => {
+    try {
+      const leaf = new X509Certificate(request.certificate.data);
+      if (leaf.checkIssued(ca) && leaf.verify(ca.publicKey)) {
+        callback(0);
+        return;
       }
-      callback(-3);
-    });
-  } catch (err) {
-    logger.error('Failed to trust our own CA in the session:', err);
-  }
+    } catch {
+      // Unreadable certificate: let Chromium decide.
+    }
+    callback(-3);
+  });
 }
 
 /** Drops the handler `trustOurProxy` installed. */

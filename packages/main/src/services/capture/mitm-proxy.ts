@@ -3,7 +3,6 @@ import * as mockttp from 'mockttp';
 
 import { createLogger } from '../../logging/index.js';
 import { bridgeManager } from '../../protocol/bridge-manager.js';
-import { errorMessage } from '../../shared/errors.js';
 import { getCertificatesDir } from '../../shared/paths.js';
 import {
   isMajsoulUrl,
@@ -123,7 +122,6 @@ export async function trackGameSockets(
 
 export class MitmProxyManager {
   private server: Mockttp | null = null;
-  private isRunning = false;
   /** Set while a start attempt is in flight, so concurrent callers share it. */
   private startTask: Promise<void> | null = null;
   /** Majsoul websockets only; messages of other proxied sockets must not reach the bridge. */
@@ -134,10 +132,9 @@ export class MitmProxyManager {
     this.connectionTracker = new ConnectionTracker(engine);
   }
 
-  /**
-   * Two overlapping attempts would bind the port twice: the loser fails, clears
-   * `this.server`, and leaves the winner running with no handle to stop it.
-   */
+  public get running(): boolean {
+    return this.server !== null;
+  }
   public start(): Promise<void> {
     this.startTask ??= this.startOnce().finally(() => {
       this.startTask = null;
@@ -146,10 +143,7 @@ export class MitmProxyManager {
   }
 
   private async startOnce() {
-    if (this.isRunning) {
-      logger.warn('MITM Proxy is already running.');
-      return;
-    }
+    if (this.server) return;
 
     const settings = getSettingsManager().getSettings();
     if (!settings.mitm.enabled) {
@@ -157,18 +151,17 @@ export class MitmProxyManager {
       return;
     }
 
+    const { keyPath, pemPath } = await ensureCertificates(getCertificatesDir());
+
+    const server = mockttp.getLocal({
+      https: {
+        keyPath,
+        certPath: pemPath,
+        tlsInterceptOnly: INTERCEPTED_TLS_HOSTS,
+      },
+    });
+
     try {
-      const { keyPath, pemPath } = await ensureCertificates(getCertificatesDir());
-
-      const server = mockttp.getLocal({
-        https: {
-          keyPath,
-          certPath: pemPath,
-          tlsInterceptOnly: INTERCEPTED_TLS_HOSTS,
-        },
-      });
-      this.server = server;
-
       // Game traffic can be chained through a proxy the user already runs.
       const connectionOptions = buildPassthroughOptions(settings.mitm.upstream);
       const requestOptions = buildRequestOptions(settings.mitm.upstream);
@@ -189,11 +182,14 @@ export class MitmProxyManager {
       await server.forAnyRequest().thenPassThrough(requestOptions);
 
       await server.start(settings.mitm.port);
-      this.isRunning = true;
+      this.server = server;
       logger.info(`MITM Proxy started on port ${settings.mitm.port}`);
     } catch (error) {
-      logger.error('Failed to start MITM Proxy:', errorMessage(error));
-      await this.discardServer();
+      // The bind may have failed before the server acquired a listener.
+      await server.stop().catch(() => undefined);
+      this.majsoulStreams.clear();
+      this.connectionTracker.forceDisconnect();
+      throw error;
     }
   }
 
@@ -208,36 +204,15 @@ export class MitmProxyManager {
     await ingestCapturedFrame(this.engine, bridge, dataBuffer, 'MITM');
   }
 
-  /** Drops a server that failed to start, so a later attempt starts from scratch. */
-  private async discardServer() {
-    const server = this.server;
-    this.server = null;
-    this.isRunning = false;
-    this.majsoulStreams.clear();
-    if (!server) return;
-
-    try {
-      await server.stop();
-    } catch {
-      // A server that never started has nothing to stop.
-    }
-  }
-
   public async stop() {
     // A start still in flight must settle before there is a server to stop.
     await this.startTask?.catch(() => undefined);
-    if (!this.isRunning || !this.server) return;
+    if (!this.server) return;
     logger.info('Stopping MITM Proxy...');
+    await this.server.stop();
+    this.server = null;
+    this.majsoulStreams.clear();
     this.connectionTracker.forceDisconnect();
-    try {
-      await this.server.stop();
-      this.server = null;
-      this.isRunning = false;
-      logger.info('MITM Proxy stopped.');
-    } catch (error) {
-      logger.error('Failed to stop MITM Proxy:', errorMessage(error));
-    } finally {
-      this.majsoulStreams.clear();
-    }
+    logger.info('MITM Proxy stopped.');
   }
 }

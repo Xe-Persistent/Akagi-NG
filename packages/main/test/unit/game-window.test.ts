@@ -138,6 +138,61 @@ describe('the game window', () => {
     expect(routeDirect).not.toHaveBeenCalled();
   });
 
+  it('releases a window whose session failed to initialize', async () => {
+    vi.mocked(hardenGameSession).mockImplementationOnce(() => {
+      throw new Error('session failed');
+    });
+    await expect(window.open({ url: 'https://game.test/' })).resolves.toEqual({
+      ok: false,
+      reason: 'url',
+    });
+    expect(window.get()).toBeNull();
+    expect(BrowserWindow.getAllWindows()[0]?.isDestroyed()).toBe(true);
+    await expect(window.open({ url: 'https://game.test/' })).resolves.toEqual({ ok: true });
+  });
+
+  it('reports a failed proxy setup to both pending launches and retries on a new window', async () => {
+    const route = Promise.withResolvers<void>();
+    vi.mocked(routeThroughMitmProxy).mockReturnValueOnce(route.promise);
+    const options = { url: 'https://game.test/', useMitm: true };
+    const first = window.open(options);
+    const second = window.open(options);
+    const failed = created(window);
+    route.reject(new Error('bad certificate'));
+
+    const result = { ok: false, reason: 'proxy' };
+    expect(await Promise.all([first, second])).toEqual([result, result]);
+    expect(failed.isDestroyed()).toBe(true);
+    expect(failed.callsTo('loadURL')).toEqual([]);
+    expect(window.get()).toBeNull();
+    await expect(window.open(options)).resolves.toEqual({ ok: true });
+    expect(created(window)).not.toBe(failed);
+  });
+
+  it('never attaches or navigates a closed window after its route resolves', async () => {
+    const route = Promise.withResolvers<void>();
+    vi.mocked(routeDirect).mockReturnValueOnce(route.promise);
+    const first = window.open({ url: 'https://game.test/' });
+    const closed = created(window);
+    closed.close();
+    await window.open({ url: 'https://game.test/retry', useMitm: true });
+    const replacement = created(window);
+    route.resolve();
+    expect(await first).toEqual({ ok: true });
+    expect(closed.callsTo('loadURL')).toEqual([]);
+    expect(closed.webContents.debugger.attachCalls).toEqual([]);
+    expect(created(window)).toBe(replacement);
+    expect(replacement.webContents.debugger.attachCalls).toEqual([]);
+  });
+
+  it('detaches when a window is destroyed without a close request', async () => {
+    await window.open({ url: 'https://game.test/' });
+    const opened = created(window);
+    opened.destroy();
+    expect(opened.webContents.debugger.listenerCount('message')).toBe(0);
+    expect(window.get()).toBeNull();
+  });
+
   describe('a launch that fails', () => {
     /**
      * Replaces the load with one that throws the given error, so the failure

@@ -125,6 +125,15 @@ describe('ShutdownCoordinator', () => {
     expect(app.quit).toHaveBeenCalledTimes(1);
   });
 
+  it('stops the engine even when the proxy refuses to stop', async () => {
+    const { engine, mitm } = createServices();
+    vi.mocked(mitm.stop).mockRejectedValueOnce(new Error('stop failed'));
+    const coordinator = new ShutdownCoordinator(createWindowManager(null), engine, mitm);
+    await coordinator.begin();
+    expect(engine.stop).toHaveBeenCalledTimes(1);
+    expect(app.quit).toHaveBeenCalledTimes(1);
+  });
+
   it('quits when the renderer never acknowledges', async () => {
     const dashboard = createWindow();
     const { engine, mitm } = createServices();

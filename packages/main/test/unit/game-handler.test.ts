@@ -92,6 +92,49 @@ describe('the CDP capture handler', () => {
     expect(debuggerApi.attachCalls).toBe(1);
   });
 
+  it('releases every listener and pending retry while preserving other owners', async () => {
+    const { contents, debuggerApi, events } = makeContents();
+    const observer = vi.fn();
+    debuggerApi.on('message', observer);
+    debuggerApi.on('detach', observer);
+
+    const handler = new GameHandler(contents, engine);
+    handler.attach();
+    handler.attach();
+    expect(events.listenerCount('render-process-gone')).toBe(1);
+    expect(debuggerApi.listenerCount('message')).toBe(2);
+    debuggerApi.detach();
+    events.emit('did-finish-load');
+    handler.detach();
+    await vi.runAllTimersAsync();
+
+    expect(debuggerApi.attachCalls).toBe(1);
+    expect(events.eventNames()).toEqual([]);
+    expect(debuggerApi.listeners('message')).toEqual([observer]);
+    expect(debuggerApi.listeners('detach')).toEqual([observer]);
+  });
+
+  it('does not detach a debugger that was attached by another owner', () => {
+    const { contents, debuggerApi } = makeContents();
+    debuggerApi.attach();
+    const handler = new GameHandler(contents, engine);
+    handler.attach();
+    expect(debuggerApi.listenerCount('message')).toBe(1);
+    handler.detach();
+    expect(debuggerApi.isAttached()).toBe(true);
+    expect(debuggerApi.listenerCount('message')).toBe(0);
+  });
+
+  it('leaves no listeners after a debugger attach error', () => {
+    const { contents, debuggerApi, events } = makeContents();
+    vi.spyOn(debuggerApi, 'attach').mockImplementation(() => {
+      throw new Error('target closed');
+    });
+    expect(() => new GameHandler(contents, engine).attach()).toThrow('target closed');
+    expect(events.eventNames()).toEqual([]);
+    expect(debuggerApi.eventNames()).toEqual([]);
+  });
+
   it('stays detached after disposal is followed by another attach call', async () => {
     const { contents, debuggerApi } = makeContents();
     const handler = new GameHandler(contents, engine);

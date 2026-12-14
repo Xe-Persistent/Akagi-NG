@@ -1,4 +1,5 @@
 import { createLogger } from '../../logging/index.js';
+import type { RoomRules } from '../../protocol/room-rules.js';
 import { baseTile, HandLedger } from '../../shared/hand-ledger.js';
 import { MAHJONG, MELD_TILE_COUNTS } from '../../shared/schema/mahjong.js';
 import type { MJAIEvent } from '../../shared/schema/mjai.js';
@@ -6,7 +7,10 @@ import type { EngineAction } from './recommendation-mapper.js';
 
 const logger = createLogger('RoundState');
 
-type WinEvent = Extract<MJAIEvent, { type: 'tsumo' | 'dahai' | 'ankan' | 'kakan' | 'kita' }>;
+type DecisionEvent = Extract<
+  MJAIEvent,
+  { type: 'tsumo' | 'dahai' | 'ankan' | 'kakan' | 'kita' | 'chi' | 'pon' }
+>;
 
 const CHI_OFFSETS = { chi_low: [1, 2], chi_mid: [-1, 1], chi_high: [-2, -1] } as const;
 
@@ -16,11 +20,16 @@ export class RoundState {
   /** Only pons can be upgraded to an added kan. */
   private readonly pons = new Set<string>();
   private wonThisRound = false;
-  /** Our draw, or another player's discard, kan or north extraction. */
-  private window: WinEvent | null = null;
+  private window: DecisionEvent | null = null;
 
-  public get won(): boolean {
-    return this.wonThisRound;
+  public canDecide(rules: RoomRules): boolean {
+    if (this.wonThisRound || !this.window) return false;
+    return this.window.type !== 'ankan' || rules.canRobClosedKan;
+  }
+
+  private get winEvent() {
+    const event = this.window;
+    return event?.type === 'chi' || event?.type === 'pon' ? null : event;
   }
 
   public get lastDrawn(): string | null {
@@ -29,14 +38,14 @@ export class RoundState {
 
   /** The tile a ron would claim, including a robbed kan or north. */
   public get lastDiscard(): string | null {
-    const event = this.window;
+    const event = this.winEvent;
     if (!event || event.type === 'tsumo') return null;
     return event.type === 'ankan' ? (event.consumed[0] ?? null) : event.pai;
   }
 
   /** A tsumo targets our seat. A ron targets the player who revealed the tile. */
   public winTarget(): number | null {
-    return this.window?.actor ?? null;
+    return this.winEvent?.actor ?? null;
   }
 
   public reset(tiles: readonly string[] = []): void {
@@ -46,12 +55,15 @@ export class RoundState {
     this.window = null;
   }
 
-  public update(event: MJAIEvent, seat: number): void {
+  public update(event: MJAIEvent, seat: number): MJAIEvent {
     // A dora reveal can trail the same action that opened the decision.
-    if (event.type === 'dora') return;
-    if (event.type === 'start_game') return this.reset();
+    if (event.type === 'dora') return event;
+    if (event.type === 'start_game') {
+      this.reset();
+      return event;
+    }
     this.window = null;
-    if (seat < 0) return;
+    if (seat < 0) return event;
 
     if ('actor' in event && event.actor !== seat) {
       switch (event.type) {
@@ -61,17 +73,17 @@ export class RoundState {
         case 'kita':
           this.window = event;
       }
-      return;
+      return event;
     }
 
     switch (event.type) {
       case 'start_kyoku':
         this.reset(event.tehais[seat]?.filter((tile) => tile !== MAHJONG.UNKNOWN_TILE));
-        return;
+        break;
       case 'tsumo':
         this.hand.draw(event.pai);
         this.window = event;
-        return;
+        break;
       case 'dahai':
       case 'kita':
         if (!this.hand.discard(event.pai)) {
@@ -79,22 +91,32 @@ export class RoundState {
             `Tile ${event.pai} not found in hand on ${event.type}: ${this.hand.tiles.join(' ')}`,
           );
         }
-        return;
+        break;
+      case 'ankan': {
+        const [tile] = event.consumed;
+        const consumed = tile?.startsWith('5')
+          ? this.hand.take(tile, MELD_TILE_COUNTS.ankan)
+          : null;
+        const kan = consumed ? { ...event, consumed } : event;
+        this.hand.consume(kan.consumed);
+        return kan;
+      }
       case 'chi':
       case 'pon':
       case 'daiminkan':
-      case 'ankan':
         this.hand.consume(event.consumed);
         if (event.type === 'pon') this.pons.add(baseTile(event.pai));
-        return;
+        if (event.type !== 'daiminkan') this.window = event;
+        break;
       case 'kakan':
         // The three consumed tiles are already on the table.
         this.hand.consume([event.pai]);
         this.pons.delete(baseTile(event.pai));
-        return;
+        break;
       case 'hora':
         this.wonThisRound = true;
     }
+    return event;
   }
 
   /** Only a discard can be called. A closed or added kan needs our own draw. */

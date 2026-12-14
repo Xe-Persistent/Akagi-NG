@@ -8,6 +8,7 @@
  */
 import { describe, expect, it } from 'vitest';
 
+import { STANDARD_RULES } from '../../src/protocol/room-rules.js';
 import { RoundState } from '../../src/services/engine/round-state.js';
 import type { MJAIEvent } from '../../src/shared/schema/mjai.js';
 
@@ -429,6 +430,15 @@ describe('the decision context', () => {
     expect(state.winTarget()).toBe(OTHER);
   });
 
+  it.each([SEAT, OTHER])(
+    'keeps the reported closed kan for seat %i without a known set of fives',
+    (actor) => {
+      const state = withHand(HAND);
+      const kan = { type: 'ankan', actor, consumed: ['5pr', '5p', '5p', '5p'] } satisfies MJAIEvent;
+      expect(state.update(kan, SEAT)).toBe(kan);
+    },
+  );
+
   it('takes the kokushi tile from the concealed kan until the replacement draw', () => {
     const state = withHand(['1m', '9m', '1p', '9p', '1s', '9s', 'E', 'S', 'W', 'N', 'P', 'P', 'C']);
     update(state, { type: 'ankan', actor: OTHER, consumed: ['F', 'F', 'F', 'F'] });
@@ -441,12 +451,16 @@ describe('the decision context', () => {
     expect(state.lastDiscard).toBeNull();
   });
 
-  it('has no win target on a call of our own', () => {
-    const state = withHand(['3m', '5m', ...HAND.slice(2)]);
+  it.each(['chi', 'pon'] as const)('allows a discard but no win after our %s', (type) => {
+    const consumed = type === 'chi' ? ['3m', '5m'] : ['4m', '4m'];
+    const state = withHand([...consumed, ...HAND.slice(2)]);
 
-    update(state, { type: 'chi', actor: SEAT, target: OTHER, pai: '4m', consumed: ['3m', '5m'] });
+    update(state, { type, actor: SEAT, target: OTHER, pai: '4m', consumed });
 
+    expect(state.canDecide(STANDARD_RULES)).toBe(true);
     expect(state.winTarget()).toBeNull();
+    expect(state.lastDiscard).toBeNull();
+    expect(state.resolveCall('pon')).toEqual([]);
   });
 
   it('closes the round for us when we win, and reopens it next round', () => {
@@ -460,9 +474,11 @@ describe('the decision context', () => {
       scores: [25000, 25000, 25000, 25000],
       deltas: [8000, -4000, -4000, 0],
     });
-    expect(state.won).toBe(true);
+    update(state, discard(OTHER, '4p'));
+    expect(state.canDecide(STANDARD_RULES)).toBe(false);
 
     update(state, startKyoku(HAND));
-    expect(state.won).toBe(false);
+    update(state, discard(OTHER, '4p'));
+    expect(state.canDecide(STANDARD_RULES)).toBe(true);
   });
 });

@@ -163,6 +163,46 @@ describe('the online decision inside the engine', () => {
     ]);
   });
 
+  it.each([
+    { reds: 0, copies: ['5p', '5p', '5p', '5p'] },
+    { reds: 1, copies: ['5pr', '5p', '5p', '5p'] },
+    { reds: 2, copies: ['5pr', '5pr', '5p', '5p'] },
+  ])('replays our closed kan with $reds red fives for both engines', async ({ copies }) => {
+    writeApiKey('ot_live_test');
+    setOnline(true);
+    const calls = stubService({ reaction: { type: 'dahai', pai: '9p' }, candidates: [] });
+    const feed = vi.spyOn(ModelRunner.prototype, 'feed');
+    const engine = stubbedEngine();
+    await engine.ingest({
+      events: [{ type: 'start_game', names: ['p0', 'p1', 'p2', 'p3'], num_players: 4 }],
+      session: { seat: SEAT, rules: STANDARD_RULES },
+    });
+
+    const kan = {
+      type: 'ankan',
+      actor: SEAT,
+      consumed: ['5pr', '5p', '5p', '5p'],
+    } satisfies MJAIEvent;
+    const draw = { type: 'tsumo', actor: SEAT, pai: copies[0]! } satisfies MJAIEvent;
+    const rinshan = { type: 'tsumo', actor: SEAT, pai: '9p' } satisfies MJAIEvent;
+    await engine.ingest({
+      events: [startKyoku([...DEFAULT_HAND.slice(0, 10), ...copies.slice(1)]), draw, kan, rinshan],
+      historyLength: 3,
+    });
+
+    const expected = { ...kan, consumed: copies };
+    expect(feed).toHaveBeenCalledWith(expected);
+    expect(feed).toHaveBeenLastCalledWith(rinshan);
+    expect(calls).toMatchObject([
+      {
+        body: {
+          events: [{ type: 'start_game' }, { type: 'start_kyoku' }, draw, expected, rinshan],
+        },
+      },
+    ]);
+    expect(kan.consumed).toEqual(['5pr', '5p', '5p', '5p']);
+  });
+
   it('flags a single failed call as a fallback, not as a breaker', async () => {
     writeApiKey('ot_live_test');
     setOnline(true);

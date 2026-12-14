@@ -105,6 +105,28 @@ describe('the points the engine is asked at', () => {
     expect(await reactsTo(engine, payload)).toBe(false);
   });
 
+  it('shows the concealed kan tile for a kokushi ron and respects the room setting', async () => {
+    vi.mocked(ModelRunner.prototype.decide).mockReturnValue({
+      action: { type: 'hora', target: 2 },
+      forced: false,
+      candidates: [
+        [{ type: 'hora', target: 2 }, 0.99],
+        [{ type: 'pass' }, 0.01],
+      ],
+      logits: [],
+    });
+    const kan = { type: 'ankan', actor: 2, consumed: ['1m', '1m', '1m', '1m'] } satisfies MJAIEvent;
+    expect(await reactsTo(engine, kan)).toBe(true);
+    expect(messagesOn('engine:recommendations')[0]).toMatchObject({
+      recommendations: [{ action: 'ron', tile: '1m' }, { action: 'none' }],
+    });
+    await engine.ingest({
+      events: [],
+      session: { seat: SEAT, rules: { ...STANDARD_RULES, canRobClosedKan: false } },
+    });
+    expect(await reactsTo(engine, kan)).toBe(false);
+  });
+
   it('waits for the replacement draw after our own kan', async () => {
     // The engine leaves the declarer in `WaitAct`, so a legal set is still there
     // when the kakan lands: asking at that instant published a row for a hand
@@ -191,6 +213,26 @@ describe('a batch replayed from a restore', () => {
     const engine = await enginePlayingAsSeat();
     await engine.ingest({ events: history });
     expect(await reactsTo(engine, { type: 'dora', dora_marker: 'N' })).toBe(false);
+  });
+
+  it('does not answer a historical draw followed only by a live dora reveal', async () => {
+    const engine = await enginePlayingAsSeat();
+    await engine.ingest({
+      events: [...history, { type: 'dora', dora_marker: 'N' }],
+      historyLength: history.length,
+    });
+    expect(ModelRunner.prototype.decide).not.toHaveBeenCalled();
+  });
+
+  it('does not answer a call window closed by another player in the same batch', async () => {
+    const engine = await enginePlayingAsSeat();
+    await engine.ingest({
+      events: [
+        { type: 'dahai', actor: 2, pai: '9s', tsumogiri: true },
+        { type: 'pon', actor: 3, target: 2, pai: '9s', consumed: ['9s', '9s'] },
+      ],
+    });
+    expect(ModelRunner.prototype.decide).not.toHaveBeenCalled();
   });
 
   it('answers once, for the state the history ends in', async () => {

@@ -84,20 +84,18 @@ export class EngineService {
 
     // One action can include a draw or discard followed by dora indicators.
     // Both engines must see the whole action before either answers it.
-    let decide = false;
-    for (const [index, event] of events.entries()) {
-      this.round.update(event, this.playerId);
+    let hasLiveAction = false;
+    for (const [index, source] of events.entries()) {
+      const event = this.round.update(source, this.playerId);
       this.stream.accumulate(event);
       if (event.type === 'start_game') {
         await this.startGame(event, signal);
         if (signal.aborted) return;
       } else this.feed(event);
 
-      if (index >= historyLength && event.type !== 'dora') {
-        decide = this.isDecisionPoint(event);
-      }
+      if (index >= historyLength && event.type !== 'dora') hasLiveAction = true;
     }
-    if (decide) await this.react(signal);
+    if (hasLiveAction && this.round.canDecide(this.rules)) await this.react(signal);
   }
 
   public stop() {
@@ -175,15 +173,6 @@ export class EngineService {
       logger.error('Engine rejected event:', err);
       engineStatus.notice('runtime_error');
     }
-  }
-
-  private isDecisionPoint(event: MJAIEvent): boolean {
-    // A blood battle continues after our own win, without further turns for us.
-    if (this.round.won) return false;
-    if (event.type === 'ankan') return false;
-    // We must discard after chi/pon. A kan or north extraction waits for the draw.
-    if (event.type === 'chi' || event.type === 'pon') return event.actor === this.playerId;
-    return this.round.winTarget() !== null;
   }
 
   private onlineConfig(): OnlineConfig {

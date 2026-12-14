@@ -1,3 +1,4 @@
+import { MAJSOUL_SERVERS } from '@akagi-ng/shared/platforms';
 import { describe, expect, it } from 'vitest';
 
 import { INTERCEPTED_TLS_HOSTS } from '../../src/services/capture/mitm-proxy.js';
@@ -6,7 +7,6 @@ import {
   isMajsoulUrl,
   MAJSOUL_CLIENT_HOSTS,
   MAJSOUL_DOMAINS,
-  MAJSOUL_SERVERS,
 } from '../../src/shared/schema/platforms.js';
 
 describe('majsoul hosts', () => {

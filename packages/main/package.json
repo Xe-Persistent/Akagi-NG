@@ -8,13 +8,14 @@
   "type": "module",
   "main": "../../dist/main/index.js",
   "scripts": {
-    "dev": "tsc -p tsconfig.build.json && electron .",
-    "dev:mock": "tsc -p tsconfig.build.json && electron . --mock",
-    "build": "tsc -p tsconfig.build.json",
+    "dev": "npm run build && electron .",
+    "dev:mock": "npm run build && electron . --mock",
+    "build": "tsc -b tsconfig.build.json",
     "package": "electron-builder --publish never"
   },
   "dependencies": {
     "@akagi-ng/rust-engine": "*",
+    "@akagi-ng/shared": "*",
     "electron-log": "^5.4.4",
     "electron-store": "^12.0.0",
     "mockttp": "^4.7.0",
@@ -58,8 +59,8 @@
       "package.json",
       "!**/*.map",
       "!**/*.node",
-      "!**/rust-engine/{src,target}/**",
-      "!**/rust-engine/{Cargo.toml,Cargo.lock,build.rs}"
+      "!**/@akagi-ng/*/{src,test,target}/**",
+      "!**/@akagi-ng/*/{tsconfig*.json,Cargo.toml,Cargo.lock,build.rs}"
     ],
     "extraMetadata": {
       "main": "dist/main/index.js"

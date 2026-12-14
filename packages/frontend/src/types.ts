@@ -1,4 +1,4 @@
-import type { MajsoulServer } from '@/config/platforms';
+import type { MajsoulServer } from '@akagi-ng/shared/platforms';
 
 export interface SimCandidate {
   tile: string;

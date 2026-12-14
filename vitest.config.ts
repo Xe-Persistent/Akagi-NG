@@ -24,7 +24,11 @@ export default defineConfig({
       provider: 'v8',
       reporter: ['text', 'lcov', 'html'],
       reportsDirectory: fromRoot('./coverage'),
-      include: ['packages/main/src/**/*.{ts,cts}', 'packages/frontend/src/**/*.{ts,tsx}'],
+      include: [
+        'packages/shared/src/**/*.ts',
+        'packages/main/src/**/*.{ts,cts}',
+        'packages/frontend/src/**/*.{ts,tsx}',
+      ],
       // `preload.cts` runs inside Electron's contextBridge and cannot be loaded
       // under Node; the coverage parser cannot even read it.
       exclude: ['**/*.d.ts', '**/test/**', 'packages/main/src/preload.cts'],
@@ -45,6 +49,13 @@ export default defineConfig({
       },
     },
     projects: [
+      {
+        test: {
+          name: 'shared',
+          environment: 'node',
+          include: ['packages/shared/test/**/*.test.ts'],
+        },
+      },
       {
         resolve: { alias: mainAlias },
         test: {

@@ -1,0 +1,25 @@
+{
+  "name": "@akagi-ng/shared",
+  "private": true,
+  "version": "1.2.3",
+  "description": "Data contracts and platform-independent rules for the main process and renderer",
+  "license": "AGPL-3.0",
+  "type": "module",
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    "./mahjong": {
+      "types": "./src/mahjong.ts",
+      "browser": "./src/mahjong.ts",
+      "development": "./src/mahjong.ts",
+      "default": "./dist/mahjong.js"
+    },
+    "./platforms": {
+      "types": "./src/platforms.ts",
+      "browser": "./src/platforms.ts",
+      "development": "./src/platforms.ts",
+      "default": "./dist/platforms.js"
+    }
+  }
+}

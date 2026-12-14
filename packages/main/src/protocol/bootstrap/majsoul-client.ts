@@ -1,5 +1,5 @@
 import { errorMessage } from '../../shared/errors.js';
-import { getGameUrl, MAJSOUL_SERVERS } from '../../shared/schema/platforms.js';
+import { getGameUrl } from '../../shared/schema/platforms.js';
 import { type BootstrapLogger, silentLogger } from './logger.js';
 import { ClassId, SerializedFile } from './serialized-file.js';
 import { UnityFsBundle } from './unityfs.js';
@@ -23,7 +23,7 @@ import { UnityFsBundle } from './unityfs.js';
  * derived from, so the extractor always follows it regardless of the server
  * the user plays on.
  */
-const CLIENT_URL = getGameUrl(MAJSOUL_SERVERS.CN);
+const CLIENT_URL = getGameUrl('cn');
 const TEXTURE_PROFILES = ['ASTC', 'DXT'] as const;
 const USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) ' +

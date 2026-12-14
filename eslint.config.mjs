@@ -93,9 +93,9 @@ export default defineConfig([
     },
   },
 
-  // ─── Type checker, for the Node files a tsconfig actually covers ───
+  // Shared code gets type-aware rules without Node or browser globals.
   {
-    files: TYPED_NODE_FILES,
+    files: [...TYPED_NODE_FILES, 'packages/shared/**/*.ts'],
     languageOptions: {
       parserOptions: {
         projectService: true,

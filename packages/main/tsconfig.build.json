@@ -5,7 +5,8 @@
     "outDir": "../../dist/main",
     "rootDir": "./src",
     "incremental": true,
-    "tsBuildInfoFile": "../../dist/main/.tsbuildinfo"
+    "tsBuildInfoFile": "../../dist/main.tsbuildinfo"
   },
+  "references": [{ "path": "../shared/tsconfig.build.json" }],
   "include": ["src/**/*"]
 }

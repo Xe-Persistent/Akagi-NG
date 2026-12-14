@@ -1,6 +1,8 @@
+import { comparePai } from '@akagi-ng/shared/mahjong';
+
 import { createLogger } from '../../logging/index.js';
 import { MAHJONG } from '../../shared/schema/mahjong.js';
-import { comparePai, toMjaiTile } from './tile-mapping.js';
+import { toMjaiTile } from './tile-mapping.js';
 import { type ChangeTile, type NewRound, SWAP_OPERATION } from './wire.js';
 
 const logger = createLogger('MajsoulDeal');

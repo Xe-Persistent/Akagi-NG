@@ -24,6 +24,7 @@ const removeDir = (dirPath: string) => {
 };
 
 removeDir(distDir);
+removeDir(join(rootDir, 'packages', 'shared', 'dist'));
 removeDir(buildDir);
 
 console.log('Clean complete.');

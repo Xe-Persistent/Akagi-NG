@@ -315,6 +315,8 @@ In the project root, run install:
 npm install
 ```
 
+The renderer, tests and type checker read `@akagi-ng/shared` directly from source. The main process builds its shared dependencies automatically with TypeScript project references. Restart the development command to pick up shared runtime changes in Electron.
+
 #### Build the Rust Inference Engine
 
 The main process loads the native engine through a Node-API binding. Build it once before running in development:

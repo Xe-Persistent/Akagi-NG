@@ -1,7 +1,5 @@
-import { MAHJONG } from '../../shared/schema/mahjong.js';
-
 // Majsoul -> MJAI tile codes.
-export const MS_TILE_2_MJAI_TILE: Record<string, string> = {
+const MS_TILE_2_MJAI_TILE: Record<string, string> = {
   '0m': '5mr',
   '1m': '1m',
   '2m': '2m',
@@ -41,12 +39,6 @@ export const MS_TILE_2_MJAI_TILE: Record<string, string> = {
   '7z': 'C',
 };
 
-// Reverse of the table above.
-export const MJAI_TILE_2_MS_TILE: Record<string, string> = {};
-for (const [k, v] of Object.entries(MS_TILE_2_MJAI_TILE)) {
-  MJAI_TILE_2_MS_TILE[v] = k;
-}
-
 /**
  * Turns a Majsoul tile code into an MJAI one.
  *
@@ -60,32 +52,4 @@ export function toMjaiTile(tile: string): string {
     throw new Error(`Unknown Majsoul tile code: ${JSON.stringify(tile)}`);
   }
   return mapped;
-}
-
-/** A code the protocol does not define sorts last. */
-const LAST = 999;
-
-/**
- * Sort weight of a tile, in the same order the renderer uses (`lib/mahjong.ts`):
- * each suit by rank with the red five just before the plain one, then the
- * honours.
- */
-export function getPaiSortKey(pai: string): number {
-  const isRed = pai.endsWith(MAHJONG.RED_FIVE_SUFFIX);
-  const base = isRed ? pai.slice(0, -1) : pai;
-  const suit = base.at(-1) ?? '';
-  const suitIndex = MAHJONG.SUITS.indexOf(suit);
-
-  if (suitIndex >= 0) {
-    const rank = Number.parseInt(base.charAt(0), 10);
-    if (Number.isNaN(rank)) return LAST;
-    return suitIndex * 100 + rank * 2 + (isRed ? 0 : 1);
-  }
-
-  const honour = MAHJONG.HONOURS.indexOf(suit);
-  return honour >= 0 ? 300 + honour : LAST;
-}
-
-export function comparePai(pai1: string, pai2: string): number {
-  return getPaiSortKey(pai1) - getPaiSortKey(pai2);
 }

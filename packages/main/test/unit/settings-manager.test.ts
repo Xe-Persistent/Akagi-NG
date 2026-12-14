@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { MAJSOUL_SERVERS } from '@akagi-ng/shared/platforms';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -9,7 +10,6 @@ import {
   writeApiKey,
 } from '../../src/services/online/secret-store.js';
 import { SettingsManager } from '../../src/services/settings-manager.js';
-import { getGameUrl, MAJSOUL_SERVERS } from '../../src/shared/schema/platforms.js';
 import { useTempProjectRoot } from '../project-root.js';
 
 describe('the settings store', () => {
@@ -73,13 +73,14 @@ describe('the settings store', () => {
     expect(manager.getSettings().ot.server).toBe('https://mjapi.shinkuan.me');
   });
 
-  it('follows a server change with the matching url', () => {
+  it.each([
+    [MAJSOUL_SERVERS.CN, 'https://game.maj-soul.com/1/'],
+    [MAJSOUL_SERVERS.JP, 'https://game.mahjongsoul.com/'],
+    [MAJSOUL_SERVERS.EN, 'https://mahjongsoul.game.yo-star.com/'],
+  ] as const)('accepts server %s and saves its client URL', (server, url) => {
     const manager = new SettingsManager();
-
-    manager.updateSettings({ majsoul_server: 'jp' });
-
-    expect(manager.getSettings().game_url).toBe('https://game.mahjongsoul.com/');
-    expect(manager.getSettings().game_url).not.toBe(getGameUrl(MAJSOUL_SERVERS.CN));
+    manager.updateSettings({ majsoul_server: server });
+    expect(manager.getSettings()).toMatchObject({ majsoul_server: server, game_url: url });
   });
 
   it('hands out a snapshot, so a caller cannot write through it', () => {

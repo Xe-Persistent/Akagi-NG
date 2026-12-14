@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
 import { applySwap, completeSwap, offersSwap, splitDeal } from '../../src/protocol/majsoul/deal.js';
-import { comparePai, toMjaiTile } from '../../src/protocol/majsoul/tile-mapping.js';
 import type { NewRound } from '../../src/protocol/majsoul/wire.js';
 
 /** `OptionalOperation.type` 12: the three-tile swap a blood battle deals into. */
@@ -27,7 +26,7 @@ describe('splitting the opening hand', () => {
   it('separates the draw before sorting and masks every other seat', () => {
     const { tehais, draw } = splitDeal(DEAL, 2);
     const hidden = Array<string>(13).fill('?');
-    const sorted = DEAL.slice(0, 13).map(toMjaiTile).sort(comparePai);
+    const sorted = ['1m', '3m', '5m', '6m', '7m', '9m', '1p', '1p', '5p', '9p', 'E', 'E', 'S'];
     expect(tehais).toEqual([hidden, hidden, sorted, hidden]);
     expect(draw).toBe('4s');
   });

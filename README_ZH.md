@@ -315,6 +315,8 @@ cd Akagi-NG
 npm install
 ```
 
+前端、测试和类型检查直接读取 `@akagi-ng/shared` 源码。主进程通过 TypeScript 项目引用自动编译共享依赖。修改共享运行时代码后，重新运行开发命令即可让 Electron 加载新代码。
+
 #### 构建 Rust 推理引擎
 
 主进程通过 Node-API 原生扩展加载推理引擎，开发前需先构建一次：

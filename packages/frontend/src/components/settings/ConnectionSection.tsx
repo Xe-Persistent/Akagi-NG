@@ -1,10 +1,10 @@
+import { MAJSOUL_SERVERS, type MajsoulServer } from '@akagi-ng/shared/platforms';
 import { useTranslation } from 'react-i18next';
 
 import { CapsuleSwitch } from '@/components/ui/capsule-switch';
 import { Input } from '@/components/ui/input';
 import { SettingsItem } from '@/components/ui/settings-item';
 import { SettingsSelect } from '@/components/ui/settings-select';
-import { MAJSOUL_SERVERS, type MajsoulServer } from '@/config/platforms';
 import type { UpdateSetting } from '@/contexts/SettingsContext';
 import type { Settings } from '@/types';
 

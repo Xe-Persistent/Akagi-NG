@@ -10,10 +10,6 @@ export const MAHJONG = {
   NORTH_TILE: 'N',
   // Suffix that marks the red five of a suit (`5mr`, `5pr`, `5sr`).
   RED_FIVE_SUFFIX: 'r',
-  // The numbered suits, in the order the renderer sorts them.
-  SUITS: 'mps',
-  // The honour tiles, in the order the renderer sorts them.
-  HONOURS: 'ESWNPFC',
   // Round winds by index: east, south, west, north.
   ROUND_WIND_TILES: ['E', 'S', 'W', 'N'],
 

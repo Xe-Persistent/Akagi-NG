@@ -2,14 +2,14 @@ import { existsSync, readFileSync, renameSync } from 'node:fs';
 import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 
+import { MAJSOUL_SERVERS, type MajsoulServer } from '@akagi-ng/shared/platforms';
 import { app } from 'electron';
 import type { Schema } from 'electron-store';
 import Store from 'electron-store';
 
 import { createLogger } from '../logging/index.js';
 import { getProjectRoot } from '../shared/paths.js';
-import type { MajsoulServer } from '../shared/schema/platforms.js';
-import { getGameUrl, MAJSOUL_SERVERS } from '../shared/schema/platforms.js';
+import { getGameUrl } from '../shared/schema/platforms.js';
 import { isRecord } from '../shared/utils.js';
 import {
   clampReactTimeout,

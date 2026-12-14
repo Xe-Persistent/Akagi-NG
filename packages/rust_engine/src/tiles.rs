@@ -28,9 +28,9 @@ pub const AKA_TILE34: [usize; 3] = [4, 13, 22];
 pub const TILE34_TO_COMPACT: [Option<usize>; 34] = {
     let mut m = [None; 34];
     m[0] = Some(0); // 1m
-                    // 1..=7 (2m-8m) stay None
+    // 1..=7 (2m-8m) stay None
     m[8] = Some(1); // 9m
-                    // 1p..9p -> 2..10
+    // 1p..9p -> 2..10
     let mut i = 9;
     while i <= 17 {
         m[i] = Some(i - 7);
@@ -63,11 +63,7 @@ pub fn tile_index(tid: u8, num_players: u8) -> Option<usize> {
 /// Tile-axis width for the given player count (34 for 4p, 27 for 3p).
 #[inline]
 pub fn tile_dim(num_players: u8) -> usize {
-    if num_players == 3 {
-        27
-    } else {
-        34
-    }
+    if num_players == 3 { 27 } else { 34 }
 }
 
 /// Dora tile (tile34) indicated by a dora-*indicator* tile34, for the given

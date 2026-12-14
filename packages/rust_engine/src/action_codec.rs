@@ -8,10 +8,10 @@
 //! - 3-player: 60 ids (`ActionEncoder::ThreePlayer`) — 0..=26 discard compact,
 //!   27 riichi, 28 pon, 29..=55 kan, 56 agari, 57 kyushu, 58 pass, 59 kita.
 
-use std::collections::btree_map::Entry;
 use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
 
-use riichienv_core::action::{Action, ActionEncoder, ActionType, ACTION_SPACE_3P, ACTION_SPACE_4P};
+use riichienv_core::action::{ACTION_SPACE_3P, ACTION_SPACE_4P, Action, ActionEncoder, ActionType};
 
 use crate::tiles::is_aka;
 
@@ -26,11 +26,7 @@ pub fn action_space(num_players: u8) -> usize {
 
 /// Action id of `Pass` for the given player count (81 for 4p, 58 for 3p).
 pub fn pass_index(num_players: u8) -> usize {
-    if num_players == 3 {
-        58
-    } else {
-        81
-    }
+    if num_players == 3 { 58 } else { 81 }
 }
 
 /// Index of an action in the mode-appropriate action space, or `None` if the

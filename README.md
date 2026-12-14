@@ -295,7 +295,7 @@ Akagi-NG supports intercepting game data via Man-in-the-Middle (MITM) attacks, a
 ### Environment Requirements
 
 - **Node.js 24 & npm**: Used to compile the Electron desktop, React frontend and application tooling.
-- **Rust toolchain**: Used to build the native inference engine (`packages/rust_engine`).
+- **Rust 1.88 or later** builds the native inference engine `packages/rust_engine`.
 - **Git**: Used to clone the project repository.
 
 ### 1. Initialize Project
@@ -366,7 +366,7 @@ The core source code of this software follows the [GNU Affero General Public Lic
 
 ## Acknowledgements & Third-Party Resources
 
-The inference engine in `packages/rust_engine` reuses the model decoder, observation encoder, action codec and MJAI compatibility layer of [shinkuan/Akagi](https://github.com/shinkuan/Akagi)'s `native_bot`, and is covered by the same parity tests, so the bundled weights produce identical decisions here and upstream.
+Akagi-NG independently maintains the inference engine in `packages/rust_engine`. Its model decoder, observation encoder, action codec and MJAI compatibility layer derive from [shinkuan/Akagi](https://github.com/shinkuan/Akagi)'s `native_bot`. [Numerical tests](packages/rust_engine/tests/parity.rs) compare model outputs with PyTorch fixtures. [Recorded games](packages/main/test/integration/decision-baseline.test.ts) check ranked recommendations in three- and four-player games.
 
 The `models` AI weight files bundled with releases come from the default `native_bot` weights in [shinkuan/Akagi](https://github.com/shinkuan/Akagi) (`native_bot/weights/akagi4p.safetensors` and `akagi3p.safetensors`).
 

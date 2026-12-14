@@ -230,15 +230,14 @@ pub fn replay_game(content: &str, num_players: u8, emit: &mut Emit) -> usize {
         // directly following another hora is a double/triple ron: the engine has
         // already advanced past the first winner, so a snapshot here is not the
         // state this seat decided from — skip it rather than mislabel it.
-        if !(is_hora && prev_was_hora) {
-            if let Some((actor, action)) = decision(&ev) {
-                if let Some(idx) = action_index(&action, np) {
-                    let (obs, mask) = eng.sample_for(actor);
-                    if mask.get(idx).copied().unwrap_or(0) == 1 {
-                        emit(&obs, idx as u16, &mask);
-                        count += 1;
-                    }
-                }
+        if !(is_hora && prev_was_hora)
+            && let Some((actor, action)) = decision(&ev)
+            && let Some(idx) = action_index(&action, np)
+        {
+            let (obs, mask) = eng.sample_for(actor);
+            if mask.get(idx).copied().unwrap_or(0) == 1 {
+                emit(&obs, idx as u16, &mask);
+                count += 1;
             }
         }
 

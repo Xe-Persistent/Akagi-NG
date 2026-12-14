@@ -6,7 +6,7 @@
 //! `fc.{weight,bias}`, `head.{weight,bias}`.
 
 use candle_core::{Device, Result, Tensor};
-use candle_nn::{conv1d, linear, Conv1d, Conv1dConfig, Linear, Module, VarBuilder};
+use candle_nn::{Conv1d, Conv1dConfig, Linear, Module, VarBuilder, conv1d, linear};
 
 use crate::Geometry;
 

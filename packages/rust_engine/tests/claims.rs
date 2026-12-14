@@ -4,7 +4,7 @@ use std::fs;
 use std::path::Path;
 
 use rust_engine::JsAkagiEngine;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 const KOKUSHI: &str = "9m 9m 1p 9p 1s 9s E S W N P F C";
 const NORTH_WAIT: &str = "1p 1p 1p 2p 2p 2p 3p 3p 3p 4s 4s 4s N";

@@ -38,10 +38,10 @@ pub fn parse_line(line: &str, num_players: u8) -> Option<MjaiEvent> {
     // to the `type` field also leaves a player named "nukidora" alone. Harmless
     // on 4p logs, which contain no nukidora at all.
     let mut value: serde_json::Value = serde_json::from_str(line).ok()?;
-    if let Some(obj) = value.as_object_mut() {
-        if obj.get("type").and_then(serde_json::Value::as_str) == Some("nukidora") {
-            obj.insert("type".to_owned(), "kita".into());
-        }
+    if let Some(obj) = value.as_object_mut()
+        && obj.get("type").and_then(serde_json::Value::as_str) == Some("nukidora")
+    {
+        obj.insert("type".to_owned(), "kita".into());
     }
     let mut ev: MjaiEvent = serde_json::from_value(value).ok()?;
     if matches!(ev, MjaiEvent::Other) {

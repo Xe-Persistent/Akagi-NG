@@ -295,7 +295,7 @@ Akagi-NG 支持通过中间人攻击 (MITM) 方式截获游戏数据，这允许
 ### 环境要求
 
 - **Node.js 24 & npm**: 用于编译 Electron 桌面端、React 前端与各类构建脚本。
-- **Rust 工具链**: 用于构建原生推理引擎（`packages/rust_engine`）。
+- **Rust 1.88 或更高版本** 构建原生推理引擎`packages/rust_engine`。
 - **Git**: 用于克隆项目仓库。
 
 ### 1. 项目初始化
@@ -366,7 +366,7 @@ npm run build
 
 ## 致谢与第三方资源声明
 
-本项目的 `packages/rust_engine` 推理引擎复用了 [shinkuan/Akagi](https://github.com/shinkuan/Akagi) `native_bot` 的模型解码器、观测编码、动作编解码与 MJAI 兼容层，并沿用其对齐测试，以保证内置权重在本项目与上游产生完全一致的决策。
+Akagi-NG 独立维护 `packages/rust_engine` 推理引擎。模型解码器、观测编码、动作编解码与 MJAI 兼容层源自 [shinkuan/Akagi](https://github.com/shinkuan/Akagi) 的 `native_bot`。[数值测试](packages/rust_engine/tests/parity.rs) 将模型输出与 PyTorch 参考值对比，[实战牌谱测试](packages/main/test/integration/decision-baseline.test.ts) 检查三麻和四麻的候选动作排序。
 
 本项目发布版打包附带的 `models` AI 模型权重文件来源于 [shinkuan/Akagi](https://github.com/shinkuan/Akagi) 的默认 `native_bot` 权重（`native_bot/weights/akagi4p.safetensors` 与 `akagi3p.safetensors`）。
 

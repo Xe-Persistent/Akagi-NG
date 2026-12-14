@@ -1,23 +1,8 @@
-# The inference code under src/ (tiles, model, obs, action_codec, adapt, mjai_compat,
-# replay) is ported from Akagi's `native_bot` crate so that the bundled weights
-# are evaluated exactly like upstream. `native_bot` is licensed under Apache-2.0.
-#
-# Rust dependency policy for this crate:
-#
-# - Anything on the decision path (riichienv-core, candle, safetensors) has to leave the
-#   decision stream byte-identical. `tests/parity.rs` is the gate: it compares logits
-#   against checked-in reference fixtures for both player counts.
-# - Keep candle at 0.9 until upstream moves: candle 0.11 compiles unchanged and still
-#   passes the PyTorch parity test, but it changes the logits and flips ~2% of the
-#   decisions on a real-game replay, which would break decision-level parity with Akagi.
-# - riichienv-core 0.4.12 handles kan robbery, hidden North extractions, ron targets
-#   and settlement scores on the MJAI replay path. Older versions need local patches.
-# - napi / napi-derive stay on 3.x, which is what @napi-rs/cli pairs with. The generated
-#   `native/index.js` and `native/index.d.ts` are committed, so a bump must leave them
-#   byte-identical or be explainable line by line.
-
+# Akagi-NG independently maintains this engine, derived from Akagi's native_bot (Apache-2.0).
+# Check PyTorch parity and recorded three- and four-player decisions after dependency changes.
 [package]
-edition = "2021"
+edition = "2024"
+rust-version = "1.88"
 name = "rust_engine"
 version = "1.2.3"
 license = "Apache-2.0"
@@ -39,7 +24,6 @@ napi-derive = "3.7"
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-# The following dependencies implement the AI logic (from Akagi 3.3)
 riichienv-core = "0.4.12"
 candle-core = "0.9"
 candle-nn = "0.9"

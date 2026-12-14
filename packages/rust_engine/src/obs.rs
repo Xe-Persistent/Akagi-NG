@@ -40,7 +40,7 @@
 //!   per-player kita count (broadcast, sanma)  N   (4p: 0 planes)
 //! ```
 
-use crate::tiles::{is_aka, next_dora_tile34, tile_dim, tile_index, AKA_TILE34};
+use crate::tiles::{AKA_TILE34, is_aka, next_dora_tile34, tile_dim, tile_index};
 
 /// Planes that describe the deciding player only, before the per-player groups:
 /// hand thresholds (4) + aka + drawn tile + waits + dora indicators + dora tiles.
@@ -163,19 +163,19 @@ impl EncInput {
         }
         // aka plane
         for (k, &a34) in AKA_TILE34.iter().enumerate() {
-            if aka_here[k] {
-                if let Some(idx) = tile_index((a34 as u8) * 4, np) {
-                    set!(ch, idx, 1.0);
-                }
+            if aka_here[k]
+                && let Some(idx) = tile_index((a34 as u8) * 4, np)
+            {
+                set!(ch, idx, 1.0);
             }
         }
         ch += 1;
 
         // --- self drawn tile (one-hot) ---
-        if let Some(tid) = self.drawn_tile {
-            if let Some(idx) = tile_index(tid, np) {
-                set!(ch, idx, 1.0);
-            }
+        if let Some(tid) = self.drawn_tile
+            && let Some(idx) = tile_index(tid, np)
+        {
+            set!(ch, idx, 1.0);
         }
         ch += 1;
 
@@ -238,10 +238,10 @@ impl EncInput {
 
         // --- per-player riichi-declare tile (one-hot) ---
         for seat in &self.seats {
-            if let Some(tid) = seat.riichi_tile {
-                if let Some(idx) = tile_index(tid, np) {
-                    set!(ch, idx, 1.0);
-                }
+            if let Some(tid) = seat.riichi_tile
+                && let Some(idx) = tile_index(tid, np)
+            {
+                set!(ch, idx, 1.0);
             }
             ch += 1;
         }
@@ -262,10 +262,10 @@ impl EncInput {
             last_discard_channel(np),
             "last-discard plane moved; update `last_discard_channel`"
         );
-        if let Some(tid) = self.last_discard {
-            if let Some(idx) = tile_index(tid, np) {
-                set!(ch, idx, 1.0);
-            }
+        if let Some(tid) = self.last_discard
+            && let Some(idx) = tile_index(tid, np)
+        {
+            set!(ch, idx, 1.0);
         }
         ch += 1;
 

@@ -2,6 +2,7 @@ import { Laptop, Moon, Sun } from 'lucide-react';
 import { ToggleGroup } from 'radix-ui';
 import { useTranslation } from 'react-i18next';
 
+import { isTheme } from '@/lib/theme';
 import { cn } from '@/lib/utils';
 import type { Theme } from '@/types';
 
@@ -13,14 +14,6 @@ interface ThemeOption {
   /** Tint of the icon while this option is active. */
   activeIconColor: string;
 }
-
-/** The option an unknown theme falls back to; also the last one in the list. */
-const SYSTEM_OPTION: ThemeOption = {
-  value: 'system',
-  icon: Laptop,
-  labelKey: 'settings.general.theme_system',
-  activeIconColor: 'text-zinc-900 dark:text-zinc-100',
-};
 
 const THEME_OPTIONS: ThemeOption[] = [
   {
@@ -35,7 +28,12 @@ const THEME_OPTIONS: ThemeOption[] = [
     labelKey: 'settings.general.theme_dark',
     activeIconColor: 'text-indigo-600',
   },
-  SYSTEM_OPTION,
+  {
+    value: 'system',
+    icon: Laptop,
+    labelKey: 'settings.general.theme_system',
+    activeIconColor: 'text-zinc-900 dark:text-zinc-100',
+  },
 ];
 
 interface ThemeToggleProps {
@@ -53,20 +51,16 @@ interface ThemeToggleProps {
  */
 export function ThemeToggle({ theme, setTheme }: ThemeToggleProps) {
   const { t } = useTranslation();
-  const foundIndex = THEME_OPTIONS.findIndex((option) => option.value === theme);
-  const activeIndex = foundIndex === -1 ? THEME_OPTIONS.length - 1 : foundIndex;
-  const activeOption = THEME_OPTIONS[activeIndex] ?? SYSTEM_OPTION;
+  const activeIndex = THEME_OPTIONS.findIndex((option) => option.value === theme);
 
   return (
     <ToggleGroup.Root
       type='single'
-      // Tied to the option the pill sits behind, so the announced state and the
-      // visible one cannot disagree.
-      value={activeOption.value}
+      value={theme}
       // Pressing the active option clears the group, and the theme has no empty
       // state: an empty value is ignored so the choice stays where it was.
       onValueChange={(value) => {
-        if (value) setTheme(value as Theme);
+        if (isTheme(value)) setTheme(value);
       }}
       aria-label={t('settings.general.theme')}
       className='no-drag relative inline-flex h-full rounded-full border border-zinc-500/20 p-0.5 dark:border-zinc-400/20'
@@ -79,7 +73,7 @@ export function ThemeToggle({ theme, setTheme }: ThemeToggleProps) {
       />
 
       {THEME_OPTIONS.map(({ value, icon: Icon, labelKey, activeIconColor }) => {
-        const isActive = activeOption.value === value;
+        const isActive = theme === value;
         return (
           <ToggleGroup.Item
             key={value}

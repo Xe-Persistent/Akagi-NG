@@ -2,7 +2,7 @@ import { createContext } from 'react';
 
 import type { EngineStatus, RecommendationData } from '@/types';
 
-export interface GameContextType {
+interface GameContextType {
   data: RecommendationData | null;
   status: EngineStatus | null;
   isHudActive: boolean;

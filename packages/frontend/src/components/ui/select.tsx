@@ -27,31 +27,7 @@ const SelectTrigger = ({ className, children, ref, ...props }: SelectTriggerProp
   </SelectPrimitive.Trigger>
 );
 
-type SelectScrollUpButtonProps = ComponentProps<typeof SelectPrimitive.ScrollUpButton>;
-
-const SelectScrollUpButton = ({ className, ref, ...props }: SelectScrollUpButtonProps) => (
-  <SelectPrimitive.ScrollUpButton
-    ref={ref}
-    data-slot='select-scroll-up-button'
-    className={cn('flex cursor-default items-center justify-center py-1', className)}
-    {...props}
-  >
-    <ChevronUp className='h-4 w-4' />
-  </SelectPrimitive.ScrollUpButton>
-);
-
-type SelectScrollDownButtonProps = ComponentProps<typeof SelectPrimitive.ScrollDownButton>;
-
-const SelectScrollDownButton = ({ className, ref, ...props }: SelectScrollDownButtonProps) => (
-  <SelectPrimitive.ScrollDownButton
-    ref={ref}
-    data-slot='select-scroll-down-button'
-    className={cn('flex cursor-default items-center justify-center py-1', className)}
-    {...props}
-  >
-    <ChevronDown className='h-4 w-4' />
-  </SelectPrimitive.ScrollDownButton>
-);
+const SCROLL_BUTTON_CLASS = 'flex cursor-default items-center justify-center py-1';
 
 type SelectContentProps = ComponentProps<typeof SelectPrimitive.Content>;
 
@@ -67,7 +43,7 @@ const SelectContent = ({
       ref={ref}
       data-slot='select-content'
       className={cn(
-        'z-modal max-h-[--radix-select-content-available-height] min-w-32 origin-[--radix-select-content-transform-origin] overflow-x-hidden overflow-y-auto rounded-4 border border-zinc-200 bg-white text-popover-foreground shadow-lg data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-97 dark:border-white/10 dark:bg-zinc-950',
+        'z-modal max-h-(--radix-select-content-available-height) min-w-32 origin-(--radix-select-content-transform-origin) overflow-x-hidden overflow-y-auto rounded-4 border border-zinc-200 bg-white text-popover-foreground shadow-lg data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-97 dark:border-white/10 dark:bg-zinc-950',
         position === 'popper' &&
           'data-[side=bottom]:translate-y-2 data-[side=left]:-translate-x-2 data-[side=right]:translate-x-2 data-[side=top]:-translate-y-2',
         className,
@@ -75,7 +51,12 @@ const SelectContent = ({
       position={position}
       {...props}
     >
-      <SelectScrollUpButton />
+      <SelectPrimitive.ScrollUpButton
+        data-slot='select-scroll-up-button'
+        className={SCROLL_BUTTON_CLASS}
+      >
+        <ChevronUp className='h-4 w-4' />
+      </SelectPrimitive.ScrollUpButton>
       <SelectPrimitive.Viewport
         className={cn(
           'p-1',
@@ -85,7 +66,12 @@ const SelectContent = ({
       >
         {children}
       </SelectPrimitive.Viewport>
-      <SelectScrollDownButton />
+      <SelectPrimitive.ScrollDownButton
+        data-slot='select-scroll-down-button'
+        className={SCROLL_BUTTON_CLASS}
+      >
+        <ChevronDown className='h-4 w-4' />
+      </SelectPrimitive.ScrollDownButton>
     </SelectPrimitive.Content>
   </SelectPrimitive.Portal>
 );
@@ -111,12 +97,4 @@ const SelectItem = ({ className, children, ref, ...props }: SelectItemProps) => 
   </SelectPrimitive.Item>
 );
 
-export {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectScrollDownButton,
-  SelectScrollUpButton,
-  SelectTrigger,
-  SelectValue,
-};
+export { Select, SelectContent, SelectItem, SelectTrigger, SelectValue };

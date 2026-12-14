@@ -20,7 +20,7 @@ const enterTiming = (delayMs: number): CSSProperties => ({
   animationDelay: `${delayMs}ms`,
 });
 
-export interface LaunchScreenProps {
+interface LaunchScreenProps {
   /** Plays the fade-out; the caller unmounts the screen once it has finished. */
   exiting?: boolean;
 }

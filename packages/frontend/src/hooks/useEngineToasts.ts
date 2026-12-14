@@ -9,7 +9,7 @@ import type { EngineNotice, EngineStatus } from '@/types';
 type ToastType = 'info' | 'success' | 'warning' | 'error';
 
 /** A message the user should see, derived from a status change. */
-export interface Notice {
+interface Notice {
   /** Stable per occurrence, so a repeated event shows again. */
   id: string;
   messageKey: string;

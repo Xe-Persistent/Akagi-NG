@@ -95,4 +95,4 @@ function DialogDescription({
   );
 }
 
-export { Dialog, DialogContent, DialogDescription, DialogHeader, DialogOverlay, DialogTitle };
+export { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle };

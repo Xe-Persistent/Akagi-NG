@@ -7,7 +7,8 @@ export interface SimCandidate {
 
 export interface Recommendation {
   action: string;
-  confidence: number;
+  /** Null when the online service named the move without a probability. */
+  confidence: number | null;
   consumed?: string[];
   sim_candidates?: SimCandidate[];
   tile?: string;

@@ -3,7 +3,7 @@ import type { ComponentProps } from 'react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
-export interface IconButtonProps extends Omit<ComponentProps<typeof Button>, 'size'> {
+interface IconButtonProps extends Omit<ComponentProps<typeof Button>, 'size'> {
   /** Same steps as `Button`; the button is square at every one of them. */
   size?: '1' | '2' | '3' | '4';
   /**

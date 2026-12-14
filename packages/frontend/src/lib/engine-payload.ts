@@ -49,8 +49,8 @@ function isNotice(value: unknown): value is EngineNotice {
 }
 
 function isRecommendation(value: unknown): value is Recommendation {
-  if (!isRecord(value)) return false;
-  if (typeof value.action !== 'string' || typeof value.confidence !== 'number') return false;
+  if (!isRecord(value) || typeof value.action !== 'string') return false;
+  if (value.confidence !== null && typeof value.confidence !== 'number') return false;
   if (value.consumed !== undefined && !isStringArray(value.consumed)) return false;
   if (value.tile !== undefined && typeof value.tile !== 'string') return false;
   if (

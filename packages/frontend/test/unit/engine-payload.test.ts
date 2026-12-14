@@ -58,6 +58,19 @@ describe('reading a recommendations payload', () => {
     expect(parseRecommendations(validRecommendations())).toEqual(validRecommendations());
   });
 
+  it('distinguishes an unranked reaction from a zero-probability row', () => {
+    const payload = {
+      ...validRecommendations(),
+      engine_type: 'mjot',
+      recommendations: [
+        { action: '9p', confidence: null },
+        { action: '1p', confidence: 0 },
+      ],
+    };
+    expect(parseRecommendations(payload)).toEqual(payload);
+    expect(parseRecommendations({ ...payload, recommendations: [{ action: '9p' }] })).toBeNull();
+  });
+
   it('keeps the optional model and candidates', () => {
     const payload = {
       ...validRecommendations(),

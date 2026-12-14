@@ -4,7 +4,7 @@ import type { ComponentProps } from 'react';
 import { IconButton } from '@/components/ui/icon-button';
 import { cn } from '@/lib/utils';
 
-export interface NavbarActionButtonProps extends Omit<ComponentProps<typeof IconButton>, 'size'> {
+interface NavbarActionButtonProps extends Omit<ComponentProps<typeof IconButton>, 'size'> {
   icon: LucideIcon;
   iconClassName?: string;
 }

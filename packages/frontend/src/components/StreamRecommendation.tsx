@@ -11,12 +11,11 @@ export default function StreamRecommendation({
   action,
   confidence,
   consumed,
-  sim_candidates,
+  sim_candidates = [],
   tile,
 }: Recommendation) {
   const { t } = useTranslation();
   const config = ACTION_CONFIG[action];
-  const hasSimCandidates = sim_candidates && sim_candidates.length > 0;
 
   // Anything without a config of its own is a plain discard.
   const effectiveConfig = config ?? ACTION_CONFIG.discard;
@@ -28,19 +27,11 @@ export default function StreamRecommendation({
   const trackingClass =
     labelLength <= 2 ? 'tracking-widest' : labelLength <= 4 ? 'tracking-wider' : 'tracking-tight';
 
-  let mainTile: string | null = null;
-  if (!hasSimCandidates) {
-    if (
-      (action === 'tsumo' || action === 'ron' || action === 'nukidora' || action === 'reach') &&
-      tile
-    ) {
-      mainTile = tile;
-    } else if (!config) {
-      mainTile = action; // A plain discard: the action string is the tile code.
-    }
-  }
-
-  const shouldShowConsumed = consumed && SHOW_CONSUMED_ACTIONS.has(action);
+  const mainTile = !config
+    ? action
+    : action === 'tsumo' || action === 'ron' || action === 'nukidora' || action === 'reach'
+      ? tile
+      : undefined;
 
   return (
     <div
@@ -68,7 +59,7 @@ export default function StreamRecommendation({
 
         <div className='flex h-full grow items-center gap-8 overflow-x-auto overflow-y-hidden px-2'>
           {/* Riichi candidates */}
-          {hasSimCandidates ? (
+          {sim_candidates.length > 0 ? (
             <div className='flex gap-8'>
               {sim_candidates.map((cand) => (
                 <div key={cand.tile} className='flex items-end gap-4'>
@@ -98,16 +89,18 @@ export default function StreamRecommendation({
               )}
 
               {/* The tiles a chi, pon or kan takes. */}
-              {shouldShowConsumed && consumed && (
+              {consumed && SHOW_CONSUMED_ACTIONS.has(action) && (
                 <ConsumedDisplay action={action} consumed={consumed} tile={tile} />
               )}
             </>
           )}
         </div>
 
-        <div className='ml-6 flex items-center justify-center'>
-          <ConfidenceRing percentage={confidence} color={effectiveConfig.color} />
-        </div>
+        {confidence !== null && (
+          <div className='ml-6 flex items-center justify-center'>
+            <ConfidenceRing percentage={confidence} color={effectiveConfig.color} />
+          </div>
+        )}
       </div>
     </div>
   );

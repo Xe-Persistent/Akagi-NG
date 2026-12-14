@@ -6,7 +6,7 @@ import { cn } from '@/lib/utils';
 
 import { buttonVariants } from './button-variants';
 
-export interface ButtonProps extends ComponentProps<'button'>, VariantProps<typeof buttonVariants> {
+interface ButtonProps extends ComponentProps<'button'>, VariantProps<typeof buttonVariants> {
   asChild?: boolean;
 }
 

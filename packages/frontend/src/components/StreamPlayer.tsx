@@ -5,7 +5,7 @@ import { useGame } from '@/hooks/useGame';
 import { isHudWindow } from '@/lib/routing';
 import { cn } from '@/lib/utils';
 
-import { type PlaceholderKind, StreamPlaceholder } from './StreamPlaceholder';
+import { StreamPlaceholder } from './StreamPlaceholder';
 import StreamRecommendation from './StreamRecommendation';
 
 interface StreamPlayerProps {
@@ -25,11 +25,12 @@ export default function StreamPlayer({ className }: StreamPlayerProps) {
   const [scale, setScale] = useState(1);
 
   useLayoutEffect(() => {
+    const wrapper = wrapperRef.current;
+    if (!wrapper) return;
+
     const updateScale = () => {
-      if (wrapperRef.current) {
-        const { width, height } = wrapperRef.current.getBoundingClientRect();
-        setScale(Math.min(width / STREAM_PLAYER_WIDTH, height / STREAM_PLAYER_HEIGHT));
-      }
+      const { width, height } = wrapper.getBoundingClientRect();
+      setScale(Math.min(width / STREAM_PLAYER_WIDTH, height / STREAM_PLAYER_HEIGHT));
     };
 
     // Measured once before observing, so the first paint is already the right
@@ -37,18 +38,13 @@ export default function StreamPlayer({ className }: StreamPlayerProps) {
     updateScale();
 
     const observer = new ResizeObserver(updateScale);
-    if (wrapperRef.current) {
-      observer.observe(wrapperRef.current);
-    }
+    observer.observe(wrapper);
     return () => observer.disconnect();
   }, []);
 
   const isHudPage = isHudWindow();
-  // The HUD window owns the recommendations; the dashboard only says so.
-  const placeholder: PlaceholderKind | null =
-    isHudActive && !isHudPage ? 'hudActive' : data ? null : 'standby';
-  // The HUD window is a transparent overlay: it stays empty until a row arrives.
-  const showsPlaceholder = placeholder !== null && !(isHudPage && !data);
+  // Only the dashboard explains an empty board. An idle HUD stays transparent.
+  const placeholder = isHudPage ? null : isHudActive ? 'hudActive' : data ? null : 'standby';
 
   return (
     <div
@@ -65,24 +61,26 @@ export default function StreamPlayer({ className }: StreamPlayerProps) {
           isHudPage && 'shadow-none',
         )}
       >
-        {showsPlaceholder && placeholder && <StreamPlaceholder kind={placeholder} />}
-
-        {!showsPlaceholder && data && (
-          <div
-            style={{
-              transform: `scale(${scale})`,
-              width: STREAM_PLAYER_WIDTH,
-              height: STREAM_PLAYER_HEIGHT,
-              transformOrigin: 'center center',
-            }}
-            className='flex shrink-0 flex-col items-center justify-center gap-4 p-4'
-          >
-            {data.recommendations.map((rec, index) => {
-              // The same tile can be recommended twice; the position tells them apart.
-              const key = `${rec.action}-${rec.tile ?? ''}-${rec.consumed?.join(',') ?? ''}-${index}`;
-              return <StreamRecommendation key={key} {...rec} />;
-            })}
-          </div>
+        {placeholder ? (
+          <StreamPlaceholder kind={placeholder} />
+        ) : (
+          data && (
+            <div
+              style={{
+                transform: `scale(${scale})`,
+                width: STREAM_PLAYER_WIDTH,
+                height: STREAM_PLAYER_HEIGHT,
+                transformOrigin: 'center center',
+              }}
+              className='flex shrink-0 flex-col items-center justify-center gap-4 p-4'
+            >
+              {data.recommendations.map((rec, index) => {
+                // The same tile can be recommended twice; the position tells them apart.
+                const key = `${rec.action}-${rec.tile ?? ''}-${rec.consumed?.join(',') ?? ''}-${index}`;
+                return <StreamRecommendation key={key} {...rec} />;
+              })}
+            </div>
+          )
         )}
       </div>
     </div>

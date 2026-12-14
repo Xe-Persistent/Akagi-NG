@@ -26,7 +26,7 @@ interface DashboardProps {
   isSplashActive?: boolean;
 }
 
-function Dashboard({ isSplashActive = false }: DashboardProps) {
+export default function Dashboard({ isSplashActive = false }: DashboardProps) {
   const { t } = useTranslation();
   const { status } = useGame();
 
@@ -86,5 +86,3 @@ function Dashboard({ isSplashActive = false }: DashboardProps) {
     </>
   );
 }
-
-export default Dashboard;

@@ -9,6 +9,33 @@ interface UseEngineConnectionResult {
   status: EngineStatus | null;
 }
 
+/** Live updates take precedence over an older snapshot still in flight. */
+export function subscribeEngineConnection(
+  reportStatus: (status: EngineStatus) => void,
+  reportData: (data: RecommendationData | null) => void,
+) {
+  let waiting = true;
+  const stopStatus = onEngineStatus((status) => {
+    waiting = false;
+    if (status.connection === 'idle' || status.model === 'loading') reportData(null);
+    reportStatus(status);
+  });
+  const stopRecommendations = onRecommendations(reportData);
+
+  void fetchEngineStatus().then(
+    (snapshot) => {
+      if (waiting) reportStatus(snapshot);
+    },
+    (error: unknown) => console.error('Failed to read the initial engine status:', error),
+  );
+
+  return () => {
+    waiting = false;
+    stopStatus();
+    stopRecommendations();
+  };
+}
+
 /**
  * Subscribes to what the main process broadcasts: the engine's status and the
  * recommendations to render. The status is fetched once on mount so a window that
@@ -18,23 +45,7 @@ export function useEngineConnection(): UseEngineConnectionResult {
   const [data, setData] = useState<RecommendationData | null>(null);
   const [status, setStatus] = useState<EngineStatus | null>(null);
 
-  useEffect(() => {
-    const unsubRecommendations = onRecommendations(setData);
-    const unsubStatus = onEngineStatus(setStatus);
-
-    void fetchEngineStatus()
-      .then((snapshot) => {
-        if (snapshot) setStatus(snapshot);
-      })
-      .catch(() => {
-        // Without a handler the first broadcast still arrives on change.
-      });
-
-    return () => {
-      unsubRecommendations();
-      unsubStatus();
-    };
-  }, []);
+  useEffect(() => subscribeEngineConnection(setStatus, setData), []);
 
   return { data, status };
 }

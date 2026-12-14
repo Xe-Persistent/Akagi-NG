@@ -1,4 +1,4 @@
-export interface ActionConfigItem {
+interface ActionConfigItem {
   label: string;
   color: string;
   /** Drives both the glow behind the card and the label text. */

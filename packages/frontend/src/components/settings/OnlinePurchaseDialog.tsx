@@ -1,9 +1,15 @@
 import type { IpcResult } from '@akagi-ng/shared/ipc';
 import type { PurchaseStatus } from '@akagi-ng/shared/online';
+import type { ProductId } from '@akagi-ng/shared/products';
 import { useEffect, useEffectEvent, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
-import { fetchPendingPurchaseApi, pollPurchaseApi, startPurchaseApi } from '@/api/online';
+import {
+  fetchPendingPurchaseApi,
+  fetchPurchaseContextApi,
+  pollPurchaseApi,
+  startPurchaseApi,
+} from '@/api/online';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -115,10 +121,13 @@ function PurchaseView({ onStored }: Pick<OnlinePurchaseDialogProps, 'onStored'>)
     }, stored);
   }, [order.phase]);
 
-  async function start(product: string) {
+  async function start(product: ProductId) {
     setOrder({ phase: 'starting' });
     setError(null);
-    const result = await startPurchaseApi(product);
+    const context = await fetchPurchaseContextApi();
+    const result = context.success
+      ? await startPurchaseApi({ product, renew: false, revision: context.data.revision })
+      : context;
     if (result.success) {
       setOrder({ phase: 'pending' });
     } else {

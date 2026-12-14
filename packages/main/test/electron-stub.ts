@@ -591,6 +591,7 @@ export const safeStorage = {
   },
 };
 
+export const clipboard = { writeText: (_text: string) => Promise.resolve() };
 export const session = { defaultSession: createSession() };
 export const screen = { getPrimaryDisplay: () => ({ workAreaSize: { width: 1280, height: 800 } }) };
 export const nativeTheme = { shouldUseDarkColors: false, on: () => {} };
@@ -621,6 +622,7 @@ export { FakeBrowserWindow as BrowserWindow };
 export default {
   app,
   BrowserWindow: FakeBrowserWindow,
+  clipboard,
   dialog,
   ipcMain,
   Menu,

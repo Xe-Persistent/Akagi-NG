@@ -1,3 +1,20 @@
+import type { ProductId } from './products.js';
+
+export interface PurchaseContext {
+  state: 'none' | 'active' | 'expired' | 'unverified' | 'rejected';
+  last4: string;
+  plan: string;
+  expiresAt: string;
+  revision: number;
+}
+
+export interface PurchaseOptions {
+  product: ProductId;
+  renew: boolean;
+  revision: number;
+  confirmDowngrade?: boolean;
+}
+
 export interface KeyInfo {
   configured: boolean;
   last4: string;
@@ -31,8 +48,10 @@ export interface RedeemOutcome {
   extended: boolean;
 }
 
-export interface CheckoutLink {
-  checkoutUrl: string;
+export interface PendingPurchase {
+  product: string;
+  phase: 'payment' | 'redemption' | 'collecting';
+  canReopen: boolean;
 }
 
 export type CheckoutState =
@@ -46,13 +65,16 @@ export type CheckoutState =
   | 'unknown';
 
 export interface CheckoutSummary {
-  status: CheckoutState;
   plan: string;
   expiresAt: string;
   days: number;
 }
 
 export interface PurchaseStatus extends CheckoutSummary {
+  status: CheckoutState | 'abandoned';
   stored: boolean;
+  canReopen?: boolean;
+  planChanged?: boolean;
+  redemptionPending?: boolean;
   message?: string;
 }

@@ -1,9 +1,11 @@
 import type { ExitAnimationTiming, GameLaunchResult, StartGameOptions } from './desktop.js';
 import type { EngineStatus, RecommendationData } from './engine.js';
 import type {
-  CheckoutLink,
   KeyInfo,
   KeyStatus,
+  PendingPurchase,
+  PurchaseContext,
+  PurchaseOptions,
   PurchaseStatus,
   RedeemOutcome,
   RemoteModel,
@@ -11,7 +13,8 @@ import type {
 } from './online.js';
 import type { Settings, SettingsPatch } from './settings.js';
 
-export type IpcResult<T> = { success: true; data: T } | { success: false; error: string };
+export type IpcResult<T, Code extends string = never> =
+  { success: true; data: T } | { success: false; error: string; code?: Code };
 
 type Request<Args extends unknown[], Result> = { args: Args; result: Result };
 
@@ -23,15 +26,24 @@ export interface OnlineRequests {
   'online:models': Request<[], RemoteModel[]>;
   'online:health': Request<[], ServerHealth>;
   'online:redeem': Request<[code: string, email?: string, renew?: boolean], RedeemOutcome>;
-  'online:start-purchase': Request<[product: string], CheckoutLink>;
-  'online:pending-purchase': Request<[], { product: string } | null>;
+  'online:purchase-context': Request<[], PurchaseContext>;
+  'online:copy-key': Request<[revision: number], void>;
+  'online:start-purchase': Request<[options: PurchaseOptions], void>;
+  'online:pending-purchase': Request<[], PendingPurchase | null>;
+  'online:reopen-purchase': Request<[], void>;
+  'online:abandon-purchase': Request<[], PurchaseStatus>;
+  'online:retry-redemption': Request<[], PurchaseStatus>;
+  'online:take-voucher': Request<[], void>;
   'online:poll-purchase': Request<[], PurchaseStatus>;
 }
 
 type OnlineIpcRequests = {
   [C in keyof OnlineRequests]: Request<
     OnlineRequests[C]['args'],
-    IpcResult<OnlineRequests[C]['result']>
+    IpcResult<
+      OnlineRequests[C]['result'],
+      C extends 'online:start-purchase' ? 'renew_refused' : never
+    >
   >;
 };
 
@@ -55,11 +67,11 @@ export interface IpcRequests extends OnlineIpcRequests {
 }
 
 export interface IpcEvents {
+  'online:models-reset': [];
   'engine:status': [status: EngineStatus];
   'engine:recommendations': [data: RecommendationData];
   'window-state-changed': [maximized: boolean];
   'hud-visibility-changed': [visible: boolean];
-  'online:models-reset': [];
   'locale-changed': [locale: string];
   'exit-animation-start': [timing: ExitAnimationTiming];
   'app:update-available': [version: string];

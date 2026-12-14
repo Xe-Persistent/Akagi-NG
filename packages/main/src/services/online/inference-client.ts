@@ -24,7 +24,8 @@ const CREEM_HOST = 'creem.io';
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
 
-export type InferenceErrorKind = 'timeout' | 'cancelled' | 'network' | 'http' | 'invalid-response';
+type InferenceErrorKind =
+  'timeout' | 'cancelled' | 'network' | 'http' | 'renew_refused' | 'invalid-response';
 
 /** Every failure carries the facts the caller needs to decide whether to retry. */
 export class InferenceError extends Error {
@@ -49,11 +50,6 @@ export class InferenceError extends Error {
 export function clampReactTimeout(ms: number): number {
   if (!Number.isFinite(ms)) return REACT_TIMEOUT_DEFAULT_MS;
   return Math.min(REACT_TIMEOUT_MAX_MS, Math.max(REACT_TIMEOUT_MIN_MS, Math.round(ms)));
-}
-
-/** A pasted key often carries a trailing newline, which turns into a 401. */
-function sanitizeApiKey(value: string): string {
-  return value.trim();
 }
 
 /** Trailing slashes would double up against the `/v3/...` paths. */
@@ -81,10 +77,6 @@ interface RequestOptions {
 /**
  * Thin, typed client for the inference service. Holds one connection pool by
  * being constructed once per (server, key, timeout) tuple and reused.
- *
- * The key only ever travels in the `Authorization` header: never in a URL, a log
- * line, or an error message (the server may echo it back, so responses are
- * redacted before they become errors).
  */
 export class InferenceClient {
   public readonly baseUrl: string;
@@ -94,7 +86,7 @@ export class InferenceClient {
 
   public constructor(options: InferenceClientOptions) {
     this.baseUrl = normalizeBaseUrl(options.baseUrl ?? DEFAULT_BASE_URL);
-    this.apiKey = sanitizeApiKey(options.apiKey);
+    this.apiKey = options.apiKey.trim();
     this.reactTimeoutMs = clampReactTimeout(options.reactTimeoutMs ?? REACT_TIMEOUT_DEFAULT_MS);
     this.doFetch = options.fetch ?? fetch;
   }
@@ -106,10 +98,6 @@ export class InferenceClient {
     } catch {
       return this.baseUrl;
     }
-  }
-
-  public get hasKey(): boolean {
-    return this.apiKey.length > 0;
   }
 
   /** `POST /v3/react` — the move for the final event of `events`. */
@@ -212,7 +200,6 @@ export class InferenceClient {
 
     return {
       key: text(payload.key).trim() || null,
-      keyLast4: text(payload.key_last4),
       plan: text(payload.plan),
       expiresAt: text(payload.expires_at),
       extended: payload.extended === true,
@@ -220,11 +207,15 @@ export class InferenceClient {
   }
 
   /** `POST /creem/create-checkout` — one endpoint for both product kinds. */
-  public async createCheckout(product: string, redeem: boolean): Promise<CheckoutCreated> {
-    const body: Record<string, unknown> = { product: product.trim() };
-    // The endpoint is shared with subscriptions, where an unexpected field is a
-    // 400; `redeem: false` is the server default, so it is omitted entirely.
+  public async createCheckout(
+    product: string,
+    redeem: boolean,
+    renewKey?: string,
+  ): Promise<CheckoutCreated> {
+    const body: Record<string, unknown> = { product };
+    // Subscriptions accept only the product id.
     if (redeem) body.redeem = true;
+    else if (renewKey) body.renew_key = renewKey;
 
     const payload = await this.request('/creem/create-checkout', {
       method: 'POST',
@@ -239,9 +230,6 @@ export class InferenceClient {
     const claimSecret = text(payload.claim_secret).trim();
     if (!checkoutId || !checkoutUrl || !claimSecret) {
       throw new InferenceError('invalid-response', 'checkout returned an incomplete response');
-    }
-    if (!isCreemUrl(checkoutUrl)) {
-      throw new InferenceError('invalid-response', 'checkout URL is not a Creem link');
     }
     return { checkoutId, checkoutUrl, claimSecret };
   }
@@ -275,6 +263,7 @@ export class InferenceClient {
     if (options.signal) signals.push(options.signal);
 
     let response: Response;
+    let raw: string;
     try {
       response = await this.doFetch(`${this.baseUrl}${path}`, {
         method: options.method,
@@ -284,6 +273,7 @@ export class InferenceClient {
         redirect: 'error',
         signal: AbortSignal.any(signals),
       });
+      raw = await response.text();
     } catch (error) {
       if (options.signal?.aborted) {
         throw new InferenceError('cancelled', `${options.label} was cancelled`);
@@ -294,17 +284,27 @@ export class InferenceClient {
       throw new InferenceError('network', `${options.label} could not reach the server`);
     }
 
-    const raw = await response.text();
     const payload = parseJsonObject(raw);
 
     if (!response.ok) {
-      // A server may echo a one-time code or a claim secret in its error body.
+      const reason = text(payload?.error) || text(payload?.detail) || (payload ? '' : raw);
       const detail =
         path === '/v3/redeem' || path === '/creem/result'
           ? ''
-          : errorDetail(payload, raw, this.apiKey);
+          : errorDetail(
+              reason,
+              this.apiKey,
+              options.body?.renew_key,
+              payload?.key,
+              payload?.claim_secret,
+            );
+      const refused =
+        path === '/creem/create-checkout' &&
+        options.body?.renew_key &&
+        response.status === 400 &&
+        !/unknown product|bad request/i.test(reason);
       throw new InferenceError(
-        'http',
+        refused ? 'renew_refused' : 'http',
         `${options.label} failed (HTTP ${response.status})${detail}`,
         {
           status: response.status,
@@ -414,10 +414,10 @@ function parseRetryAfter(value: string | null): number | null {
   return Math.max(0, date - Date.now());
 }
 
-function errorDetail(payload: Record<string, unknown> | null, raw: string, apiKey: string): string {
-  const message =
-    (payload && typeof payload.error === 'string' && payload.error) || raw.slice(0, 200);
-  if (!message) return '';
-  const safe = apiKey.length >= 8 ? message.split(apiKey).join(`***${apiKey.slice(-4)}`) : message;
-  return `: ${safe}`;
+function errorDetail(reason: string, ...secrets: unknown[]): string {
+  if (!reason) return '';
+  for (const secret of secrets) {
+    if (typeof secret === 'string' && secret) reason = reason.replaceAll(secret, '***');
+  }
+  return `: ${reason.slice(0, 200)}`;
 }

@@ -36,6 +36,12 @@
       "development": "./src/platforms.ts",
       "default": "./dist/platforms.js"
     },
+    "./products": {
+      "types": "./src/products.ts",
+      "browser": "./src/products.ts",
+      "development": "./src/products.ts",
+      "default": "./dist/products.js"
+    },
     "./settings": {
       "types": "./src/settings.ts",
       "browser": "./src/settings.ts",

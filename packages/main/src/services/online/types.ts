@@ -1,4 +1,4 @@
-import type { CheckoutLink, CheckoutSummary, RedeemOutcome } from '@akagi-ng/shared/online';
+import type { CheckoutState, CheckoutSummary, RedeemOutcome } from '@akagi-ng/shared/online';
 
 /** One row of the server's top-k distribution. `action` is a coarse label. */
 export interface ReactCandidate {
@@ -14,18 +14,20 @@ export interface ReactResponse {
 }
 
 /** `POST /v3/redeem` — `key` is present only when a new key was minted. */
-export interface RedeemResult extends RedeemOutcome {
+export interface RedeemResult extends Omit<RedeemOutcome, 'keyLast4'> {
   key: string | null;
 }
 
 /** `POST /creem/create-checkout`. */
-export interface CheckoutCreated extends CheckoutLink {
+export interface CheckoutCreated {
+  checkoutUrl: string;
   checkoutId: string;
   claimSecret: string;
 }
 
 /** `POST /creem/result` — reuses the order-result shape for both product kinds. */
 export interface CheckoutResult extends CheckoutSummary {
+  status: CheckoutState;
   key: string | null;
   code: string | null;
 }

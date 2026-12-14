@@ -1,4 +1,5 @@
 import type { IpcRequests, OnlineRequests } from '@akagi-ng/shared/ipc';
+import type { PurchaseOptions } from '@akagi-ng/shared/online';
 
 import { errorMessage } from '@/lib/error';
 
@@ -22,6 +23,13 @@ export const fetchOnlineModelsApi = () => invoke('online:models');
 export const fetchHealthApi = () => invoke('online:health');
 export const redeemApi = (code: string, email?: string, renew = false) =>
   invoke('online:redeem', code, email, renew);
-export const startPurchaseApi = (product: string) => invoke('online:start-purchase', product);
+export const fetchPurchaseContextApi = () => invoke('online:purchase-context');
+export const copyKeyApi = (revision: number) => invoke('online:copy-key', revision);
+export const startPurchaseApi = (options: PurchaseOptions) =>
+  invoke('online:start-purchase', options);
+export const reopenPurchaseApi = () => invoke('online:reopen-purchase');
+export const abandonPurchaseApi = () => invoke('online:abandon-purchase');
+export const retryRedemptionApi = () => invoke('online:retry-redemption');
+export const takeVoucherApi = () => invoke('online:take-voucher');
 export const pollPurchaseApi = () => invoke('online:poll-purchase');
 export const fetchPendingPurchaseApi = () => invoke('online:pending-purchase');

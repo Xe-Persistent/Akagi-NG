@@ -1,18 +1,6 @@
-/**
- * The Creem flow: create → pay in the browser → poll.
- *
- * Two things here are contracts rather than implementation. A purchase is
- * non-idempotent, so a second `start` must not be mistaken for a retry; and the
- * claim secret is spent exactly once, so a poll that settles a purchase must
- * leave nothing behind for the next poll to spend again.
- *
- * The other half is the checkout the app can resume after a restart: the
- * encrypted payload is the only way back to a purchase, so it is only trusted
- * when every field survives the round trip. Anything else is dropped and
- * cleared, never half-restored.
- */
 import { readFileSync, writeFileSync } from 'node:fs';
 
+import { getProduct, type ProductId } from '@akagi-ng/shared/products';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { InferenceClient } from '../../src/services/online/inference-client.js';
@@ -32,6 +20,12 @@ import type {
 } from '../../src/services/online/types.js';
 import { safeStorage } from '../electron-stub.js';
 import { useTempProjectRoot } from '../project-root.js';
+
+function product(id: ProductId) {
+  const definition = getProduct(id);
+  expect.assert(definition);
+  return definition;
+}
 
 const PENDING_SECRET = 'creem_pending_checkout';
 const NOW = 1_700_000_000_000;
@@ -58,7 +52,7 @@ interface ServiceBehaviour {
  */
 function fakeClient(behaviour: ServiceBehaviour = {}) {
   const calls = {
-    createCheckout: [] as [string, boolean][],
+    createCheckout: [] as Parameters<InferenceClient['createCheckout']>[],
     checkoutResult: [] as [string, string][],
     redeem: [] as [string, { email?: string; renewKey?: string } | undefined][],
   };
@@ -69,8 +63,8 @@ function fakeClient(behaviour: ServiceBehaviour = {}) {
   }
 
   const client = {
-    createCheckout: async (product: string, redeem: boolean) => {
-      calls.createCheckout.push([product, redeem]);
+    createCheckout: async (...args: Parameters<InferenceClient['createCheckout']>) => {
+      calls.createCheckout.push(args);
       return answer(behaviour.createCheckout, CHECKOUT);
     },
     checkoutResult: async (checkoutId: string, claim: string) => {
@@ -105,7 +99,6 @@ function readyResult(patch: Partial<CheckoutResult> = {}): CheckoutResult {
 function redeemedResult(patch: Partial<RedeemResult> = {}): RedeemResult {
   return {
     key: 'sk-redeemed',
-    keyLast4: 'emed',
     plan: 'pro',
     expiresAt: '2027-01-01',
     extended: false,
@@ -146,7 +139,7 @@ describe('starting a checkout', () => {
   it('asks for a redeemable checkout on a one-time product', async () => {
     const { manager, calls, opened } = harness();
 
-    await expect(manager.start('pro-30')).resolves.toEqual({ checkoutUrl: CREEM_URL });
+    await expect(manager.start(product('pro-30'))).resolves.toBeUndefined();
 
     expect(calls.createCheckout).toEqual([['pro-30', true]]);
     expect(opened).toEqual([CREEM_URL]);
@@ -155,28 +148,38 @@ describe('starting a checkout', () => {
   it('asks for a plain checkout on a subscription', async () => {
     const { manager, calls } = harness();
 
-    await manager.start('pro-monthly');
+    await manager.start(product('pro-monthly'));
 
     // `redeem: false` is the server default; sending it would be a 400.
     expect(calls.createCheckout).toEqual([['pro-monthly', false]]);
   });
 
-  it('refuses a product the service does not sell', async () => {
-    const { manager, calls, opened } = harness();
+  it.each([
+    ['max-30', true],
+    ['max-90', true],
+    ['max-monthly', false],
+    ['max-yearly', false],
+  ] as const)('selects the checkout mode for %s', async (id, redeem) => {
+    const { manager, calls } = harness();
+    await manager.start(product(id));
+    expect(calls.createCheckout).toEqual([[id, redeem]]);
+  });
 
-    await expect(manager.start('pro-9000')).rejects.toThrow('Unknown product: pro-9000');
-
+  it('rejects invalid renewals without creating an order', async () => {
+    const { manager, calls } = harness();
+    const renewal = { key: 'sk-original', plan: 'max' };
+    await expect(manager.start(product('max-monthly'), renewal)).rejects.toThrow(/subscription/i);
+    await expect(manager.start(product('pro-90'), renewal)).rejects.toThrow(/cannot renew/);
     expect(calls.createCheckout).toEqual([]);
-    expect(opened).toEqual([]);
     expect(storedPending()).toBe('');
   });
 
   it('remembers the checkout so a restart can collect it', async () => {
     const { manager } = harness();
 
-    await manager.start('pro-90');
+    await manager.start(product('pro-90'));
 
-    expect(manager.pendingProduct).toBe('pro-90');
+    expect(manager.pendingPurchase?.product).toBe('pro-90');
     expect(JSON.parse(storedPending())).toMatchObject({
       checkoutId: 'ch_1',
       claimSecret: 'claim-1',
@@ -190,7 +193,7 @@ describe('starting a checkout', () => {
       createCheckout: { ...CHECKOUT, checkoutUrl: 'https://evil.test/pay' },
     });
 
-    await expect(manager.start('pro-30')).rejects.toThrow(/not a Creem address/);
+    await expect(manager.start(product('pro-30'))).rejects.toThrow(/not a Creem address/);
     expect(opened).toEqual([]);
     expect(storedPending()).toBe('');
   });
@@ -199,75 +202,44 @@ describe('starting a checkout', () => {
     vi.spyOn(safeStorage, 'isEncryptionAvailable').mockReturnValue(false);
     const { manager, calls } = harness();
 
-    await expect(manager.start('pro-30')).rejects.toThrow(/storage is unavailable/);
+    await expect(manager.start(product('pro-30'))).rejects.toThrow(/storage is unavailable/);
     expect(calls.createCheckout).toHaveLength(0);
   });
 
-  it('keeps the previous order when the new claim cannot be saved', async () => {
+  it('does not open a checkout if persisting its claim fails', async () => {
     const { manager, opened } = harness();
-    await manager.start('pro-30');
-    const previous = storedPending();
     vi.spyOn(safeStorage, 'encryptString').mockImplementationOnce(() => {
       throw new Error('encryption failed');
     });
-
-    await expect(manager.start('pro-90')).rejects.toThrow('encryption failed');
-
-    expect(opened).toHaveLength(1);
-    expect(manager.pendingProduct).toBe('pro-30');
-    expect(storedPending()).toBe(previous);
-  });
-
-  it('does not resurrect a cancelled checkout when creation finishes late', async () => {
-    const created = Promise.withResolvers<CheckoutCreated>();
-    const { manager, opened } = harness({ createCheckout: created.promise });
-
-    const starting = manager.start('pro-30');
-    manager.cancel();
-    created.resolve(CHECKOUT);
-
-    await expect(starting).rejects.toThrow(/cancelled/);
+    await expect(manager.start(product('pro-30'))).rejects.toThrow('encryption failed');
     expect(opened).toEqual([]);
-    expect(manager.pendingProduct).toBeNull();
+    expect(manager.pendingPurchase).toBeNull();
   });
 
-  it('keeps the latest checkout when creations finish in reverse order', async () => {
-    const created = Promise.withResolvers<CheckoutCreated>();
-    const service: ServiceBehaviour = { createCheckout: created.promise };
-    const { manager, opened } = harness(service);
-    const previous = manager.start('pro-30');
-    service.createCheckout = { ...CHECKOUT, checkoutId: 'ch_2', claimSecret: 'claim-2' };
-    await manager.start('pro-90');
-    created.resolve(CHECKOUT);
+  it('reopens the same encrypted checkout after restart without creating a second order', async () => {
+    const { manager, calls } = harness();
+    await manager.start(product('pro-30'));
+    expect(readFileSync(secretsPath(), 'utf8')).not.toContain(CREEM_URL);
+    await expect(manager.start(product('pro-90'))).rejects.toThrow(/already in progress/);
+    expect(calls.createCheckout).toHaveLength(1);
 
-    await expect(previous).rejects.toThrow(/cancelled/);
-    expect(opened).toHaveLength(1);
-    expect(manager.pendingProduct).toBe('pro-90');
-    expect(JSON.parse(storedPending())).toMatchObject({ checkoutId: 'ch_2' });
-  });
-
-  it('lets a second submit replace the first instead of hiding it', async () => {
-    const { manager, calls } = harness({
-      createCheckout: { checkoutId: 'ch_2', checkoutUrl: CREEM_URL, claimSecret: 'claim-2' },
+    const resumed = harness();
+    expect(resumed.manager.pendingPurchase).toEqual({
+      product: 'pro-30',
+      phase: 'payment',
+      canReopen: true,
     });
-
-    await manager.start('pro-30');
-    await manager.start('pro-30');
-
-    // Two checkouts were created, so two charges are possible: the caller must
-    // not treat a repeat as a retry.
-    expect(calls.createCheckout).toHaveLength(2);
-    expect(JSON.parse(storedPending())).toMatchObject({
-      checkoutId: 'ch_2',
-      claimSecret: 'claim-2',
-    });
+    await resumed.manager.reopen();
+    expect(resumed.opened).toEqual([CREEM_URL]);
+    expect(resumed.calls.createCheckout).toEqual([]);
+    expect(resumed.calls.checkoutResult).toEqual([]);
   });
 
   it('surfaces a failure from the service without leaving a checkout behind', async () => {
     const { manager } = harness({ createCheckout: new Error('service is down') });
 
-    await expect(manager.start('pro-30')).rejects.toThrow('service is down');
-    expect(manager.pendingProduct).toBeNull();
+    await expect(manager.start(product('pro-30'))).rejects.toThrow('service is down');
+    expect(manager.pendingPurchase).toBeNull();
   });
 });
 
@@ -277,7 +249,7 @@ describe('polling a checkout', () => {
   /** Puts the manager in the state it is in after a checkout was started. */
   async function started(behaviour: ServiceBehaviour): Promise<Harness> {
     const state = harness(behaviour);
-    await state.manager.start('pro-30');
+    await state.manager.start(product('pro-30'));
     return state;
   }
 
@@ -309,7 +281,7 @@ describe('polling a checkout', () => {
     const status = await manager.poll();
 
     expect(status).toMatchObject({ status: 'pending', stored: false });
-    expect(manager.pendingProduct).toBe('pro-30');
+    expect(manager.pendingPurchase?.product).toBe('pro-30');
   });
 
   it('keeps the claim and retries an unrecognized service status', async () => {
@@ -328,7 +300,7 @@ describe('polling a checkout', () => {
     async (status) => {
       const { manager } = await started({ checkoutResult: { ...pendingResult(), status } });
       expect(await manager.poll()).toMatchObject({ status, stored: false });
-      expect(manager.pendingProduct).toBeNull();
+      expect(manager.pendingPurchase).toBeNull();
       expect(storedPending()).toBe('');
     },
   );
@@ -360,95 +332,93 @@ describe('polling a checkout', () => {
     expect(calls.checkoutResult).toHaveLength(2);
   });
 
-  it.each(['ready', 'refunded'] as const)(
-    'ignores an old %s response during a new poll',
-    async (status) => {
-      const old = Promise.withResolvers<CheckoutResult>();
-      const next = Promise.withResolvers<CheckoutResult>();
-      const service: ServiceBehaviour = { checkoutResult: old.promise };
-      const { manager, calls } = await started(service);
-      writeApiKey('existing');
-      const previous = manager.poll();
-
-      service.createCheckout = { ...CHECKOUT, checkoutId: 'ch_2', claimSecret: 'claim-2' };
-      service.checkoutResult = next.promise;
-      await manager.start('pro-90');
-      const active = manager.poll();
-      old.resolve(readyResult({ status }));
-      expect(await previous).toMatchObject({ stored: false });
-      expect(manager.isPolling).toBe(true);
-      expect(readApiKey()).toBe('existing');
-      expect(JSON.parse(storedPending())).toMatchObject({ checkoutId: 'ch_2' });
-
-      const joined = manager.poll();
-      next.resolve(readyResult({ key: 'latest' }));
-      await Promise.all([active, joined]);
-      expect(readApiKey()).toBe('latest');
-      expect(calls.checkoutResult).toEqual([
-        ['ch_1', 'claim-1'],
-        ['ch_2', 'claim-2'],
-      ]);
-    },
-  );
-
-  it('ignores an old redemption after a new checkout was saved', async () => {
-    const reply = Promise.withResolvers<RedeemResult>();
-    const service: ServiceBehaviour = {
-      checkoutResult: readyResult({ key: null, code: 'code' }),
-      redeem: reply.promise,
-    };
-    const { manager, calls } = await started(service);
-    const previous = manager.poll();
-    await Promise.resolve();
-    expect(calls.redeem).toHaveLength(1);
-    service.createCheckout = { ...CHECKOUT, checkoutId: 'ch_2', claimSecret: 'claim-2' };
-    await manager.start('pro-90');
-
-    reply.resolve(redeemedResult());
-    expect(await previous).toMatchObject({ stored: false });
-    expect(readApiKey()).toBe('');
-    expect(manager.pendingProduct).toBe('pro-90');
-    expect(JSON.parse(storedPending())).toMatchObject({ checkoutId: 'ch_2' });
-  });
-
-  it('does not redeem or restore a key after clearing the account', async () => {
+  it('protects an in-flight claim from clearing, replacement and abandonment', async () => {
     const checkout = Promise.withResolvers<CheckoutResult>();
     const { manager, calls } = await started({ checkoutResult: checkout.promise });
     writeApiKey('existing');
     writeSecret('other', 'preserved');
     const poll = manager.poll();
+    expect(() => manager.clearKey()).toThrow(/pending purchase/);
+    await expect(manager.start(product('pro-90'))).rejects.toThrow(/already in progress/);
+    const joined = manager.poll('abandon');
+    checkout.resolve(readyResult({ key: null, code: 'code-1' }));
+    expect(await poll).toMatchObject({ stored: true, keyChanged: true });
+    expect(await joined).toEqual(await poll);
+    expect(calls.checkoutResult).toHaveLength(1);
+    expect(calls.redeem).toHaveLength(1);
+    expect(readApiKey()).toBe('sk-redeemed');
 
     manager.clearKey();
-    checkout.resolve(readyResult({ key: null, code: 'code-1' }));
-    expect(await poll).toMatchObject({ stored: false });
-    expect(calls.redeem).toEqual([]);
     resetSecretCache();
     expect(readApiKey()).toBe('');
     expect(storedPending()).toBe('');
     expect(readSecret('other')).toBe('preserved');
   });
 
-  it('expires the in-memory checkout at one hour', async () => {
+  it('abandons only an explicitly confirmed unpaid order and unlocks account changes', async () => {
+    const { manager, calls } = await started({});
+    writeApiKey('existing');
+    expect(() => manager.assertKeyChangeAllowed('another')).toThrow(/pending purchase/);
+    await expect(manager.poll('abandon')).resolves.toMatchObject({
+      status: 'abandoned',
+      stored: false,
+    });
+    expect(calls.checkoutResult).toEqual([['ch_1', 'claim-1']]);
+    expect(manager.pendingPurchase).toBeNull();
+    expect(storedPending()).toBe('');
+    expect(readApiKey()).toBe('existing');
+    expect(() => manager.assertKeyChangeAllowed('another')).not.toThrow();
+    await manager.start(product('pro-90'));
+    expect(calls.createCheckout).toHaveLength(2);
+  });
+
+  it('keeps the claim on an inconclusive abandonment check, then collects a late payment', async () => {
+    const service: ServiceBehaviour = { checkoutResult: new Error('timeout') };
+    const { manager } = await started(service);
+    const claim = storedPending();
+    await expect(manager.poll('abandon')).rejects.toThrow('timeout');
+    expect(storedPending()).toBe(claim);
+    service.checkoutResult = { ...pendingResult(), status: 'unknown' };
+    await expect(manager.poll('abandon')).rejects.toThrow(/confirm/);
+    expect(storedPending()).toBe(claim);
+    service.checkoutResult = readyResult();
+    await expect(manager.poll('abandon')).resolves.toMatchObject({ status: 'ready', stored: true });
+    expect(readApiKey()).toBe('sk-new');
+  });
+
+  it('expires only the payment link at one hour and keeps the order until confirmed', async () => {
     let now = NOW;
-    const { manager, calls } = harness({}, () => now);
-    await manager.start('pro-30');
-    now += 3_600_000;
-    expect(await manager.poll()).toMatchObject({ status: 'unknown' });
-    expect(calls.checkoutResult).toHaveLength(0);
+    const { manager, calls, opened } = harness({}, () => now);
+    await manager.start(product('pro-30'));
+    const claim = storedPending();
+    now += 3_599_999;
+    expect(manager.pendingPurchase?.canReopen).toBe(true);
+    now++;
+    expect(manager.pendingPurchase?.canReopen).toBe(false);
+    await expect(manager.reopen()).rejects.toThrow(/payment page/);
+    expect(opened).toEqual([CREEM_URL]);
+    await expect(manager.poll()).resolves.toMatchObject({ status: 'pending', canReopen: false });
+    expect(storedPending()).toBe(claim);
+    expect(() => manager.clearKey()).toThrow(/pending purchase/);
+    await expect(manager.start(product('max-30'))).rejects.toThrow(/already in progress/);
+    expect(calls.createCheckout).toHaveLength(1);
+    await expect(manager.poll('abandon')).resolves.toMatchObject({ status: 'abandoned' });
+    expect(calls.checkoutResult).toHaveLength(2);
     expect(storedPending()).toBe('');
   });
 
-  it('checks expiry again when a poll finishes', async () => {
+  it('collects a paid response even if its request crossed the checkout deadline', async () => {
     let now = NOW;
     const checkout = Promise.withResolvers<CheckoutResult>();
     const { manager } = harness({ checkoutResult: checkout.promise }, () => now);
-    await manager.start('pro-30');
+    await manager.start(product('pro-30'));
     const poll = manager.poll();
     now += 3_600_000;
+    expect(manager.pendingPurchase).not.toBeNull();
     checkout.resolve(readyResult());
-    expect(await poll).toMatchObject({ stored: false });
-    expect(readApiKey()).toBe('');
-    expect(manager.pendingProduct).toBeNull();
+    expect(await poll).toMatchObject({ stored: true });
+    expect(readApiKey()).toBe('sk-new');
+    expect(manager.pendingPurchase).toBeNull();
   });
 
   it('retries a failed local write without consuming a one-time claim twice', async () => {
@@ -463,7 +433,12 @@ describe('polling a checkout', () => {
     checkout.resolve(readyResult());
     await expect(poll).rejects.toThrow(/invalid JSON/);
     expect(readFileSync(path, 'utf8')).toBe('{');
-    expect(manager.pendingProduct).toBe('pro-30');
+    expect(manager.pendingPurchase).toEqual({
+      product: 'pro-30',
+      phase: 'collecting',
+      canReopen: false,
+    });
+    await expect(manager.reopen()).rejects.toThrow(/payment page/);
     expect(readApiKey()).toBe('existing');
 
     writeFileSync(path, saved);
@@ -482,7 +457,7 @@ describe('polling a checkout', () => {
     expect(status).toMatchObject({ status: 'ready', plan: 'pro', days: 30, stored: true });
     expect(readApiKey()).toBe('sk-new');
     expect(calls.redeem).toEqual([]);
-    expect(manager.pendingProduct).toBeNull();
+    expect(manager.pendingPurchase).toBeNull();
     expect(storedPending()).toBe('');
   });
 
@@ -509,16 +484,181 @@ describe('polling a checkout', () => {
     expect(status).toMatchObject({ stored: true });
   });
 
+  it('saves a claimed voucher before redeeming it even when the first local write fails', async () => {
+    const { manager, calls } = await started({
+      checkoutResult: readyResult({ key: null, code: 'code-1' }),
+      redeem: redeemedResult(),
+    });
+    vi.spyOn(safeStorage, 'encryptString').mockImplementationOnce(() => {
+      throw new Error('encryption failed');
+    });
+    await expect(manager.poll()).rejects.toThrow('encryption failed');
+    expect(manager.pendingPurchase?.phase).toBe('collecting');
+    expect(calls.redeem).toEqual([]);
+    await expect(manager.poll()).resolves.toMatchObject({ stored: true });
+    expect(calls.checkoutResult).toHaveLength(1);
+    expect(calls.redeem).toEqual([['code-1', undefined]]);
+    expect(readApiKey()).toBe('sk-redeemed');
+  });
+
   it('keeps the checkout when a redemption fails', async () => {
     const { manager } = await started({
       checkoutResult: readyResult({ key: null, code: 'code-1' }),
       redeem: new Error('code already used'),
     });
 
-    await expect(manager.poll()).rejects.toThrow('code already used');
-    // The claim was not spent by us, so the checkout stays resumable.
-    expect(manager.pendingProduct).toBe('pro-30');
+    await expect(manager.poll()).resolves.toMatchObject({ stored: false, redemptionPending: true });
+    expect(manager.pendingPurchase?.product).toBe('pro-30');
     expect(readApiKey()).toBe('');
+  });
+
+  it('keeps a paid voucher if the server does not confirm its redemption', async () => {
+    const service = {
+      checkoutResult: readyResult({ key: null, code: 'one-time-voucher' }),
+      redeem: redeemedResult({ key: null }),
+    };
+    const { manager, calls } = await started(service);
+    await expect(manager.poll()).resolves.toMatchObject({ stored: false, redemptionPending: true });
+    service.redeem = redeemedResult();
+    await expect(manager.poll()).resolves.toMatchObject({ redemptionPending: true });
+    expect(calls.redeem).toHaveLength(1);
+    await expect(manager.poll('retry')).resolves.toMatchObject({ stored: true });
+    expect(calls.checkoutResult).toHaveLength(1);
+    expect(calls.redeem).toHaveLength(2);
+    expect(readApiKey()).toBe('sk-redeemed');
+  });
+
+  it('resumes an upgrade and saves the confirmed expiry without replacing the key', async () => {
+    const { manager, calls } = harness();
+    writeApiKey('sk-original');
+    await manager.start(product('max-90'), { key: 'sk-original', plan: 'pro' });
+    expect(calls.createCheckout).toEqual([['max-90', false, 'sk-original']]);
+    expect(readFileSync(secretsPath(), 'utf8')).not.toContain('sk-original');
+
+    const resumed = harness({
+      checkoutResult: readyResult({ key: null, code: 'upgrade', days: 90 }),
+      redeem: redeemedResult({ key: null, extended: true, plan: 'max', expiresAt: '2029-01-01' }),
+    });
+    await expect(resumed.manager.poll()).resolves.toStrictEqual({
+      status: 'ready',
+      plan: 'max',
+      expiresAt: '2029-01-01',
+      days: 90,
+      stored: true,
+      keyChanged: false,
+      planChanged: true,
+    });
+    expect(resumed.calls.redeem).toEqual([['upgrade', { renewKey: 'sk-original' }]]);
+    expect(storedPending()).toBe('');
+    expect(readApiKey()).toBe('sk-original');
+  });
+
+  it('uses a directly delivered key even when a renewal requested a code', async () => {
+    writeApiKey('sk-original');
+    const { manager, calls } = harness({
+      checkoutResult: readyResult({ key: 'sk-new', code: 'unused', plan: 'max' }),
+    });
+    await manager.start(product('max-30'), { key: 'sk-original', plan: 'pro' });
+    const status = await manager.poll();
+    expect(status.stored).toBe(true);
+    expect(status.keyChanged).toBe(true);
+    expect(status.planChanged).toBeUndefined();
+    expect(calls.redeem).toEqual([]);
+    expect(readApiKey()).toBe('sk-new');
+  });
+
+  it.each(['pro', ''])('does not reset models when renewing from plan "%s"', async (plan) => {
+    writeApiKey('sk-original');
+    const { manager } = harness({
+      checkoutResult: readyResult({ key: null, code: 'top-up' }),
+      redeem: redeemedResult({ key: null, extended: true }),
+    });
+    await manager.start(product('pro-30'), { key: 'sk-original', plan });
+    const status = await manager.poll();
+    expect(status.stored).toBe(true);
+    expect(status.planChanged).toBeUndefined();
+  });
+
+  it('does not spend a claim on a replacement key with the same suffix', async () => {
+    writeApiKey('original-1234');
+    const { manager, calls } = harness({
+      checkoutResult: readyResult({ key: null, code: 'top-up' }),
+      redeem: redeemedResult({ key: null, extended: true }),
+    });
+    await manager.start(product('pro-30'), { key: 'original-1234', plan: 'pro' });
+    writeApiKey('new-1234');
+    await expect(manager.poll()).rejects.toThrow(/original key/);
+    expect(calls.checkoutResult).toEqual([]);
+    expect(calls.redeem).toEqual([]);
+    expect(readApiKey()).toBe('new-1234');
+    expect(manager.pendingPurchase?.product).toBe('pro-30');
+
+    writeApiKey('original-1234');
+    await expect(manager.poll()).resolves.toMatchObject({ stored: true });
+    expect(calls.redeem).toEqual([['top-up', { renewKey: 'original-1234' }]]);
+  });
+
+  it('waits for explicit retry after restart without polling or persisting the voucher again', async () => {
+    writeApiKey('sk-original');
+    const { manager, calls } = harness({
+      checkoutResult: readyResult({ key: null, code: 'one-time-voucher', plan: 'max' }),
+      redeem: new Error('timeout'),
+    });
+    await manager.start(product('max-30'), { key: 'sk-original', plan: 'pro' });
+    await expect(manager.poll()).resolves.toMatchObject({ stored: false, redemptionPending: true });
+    expect(calls.checkoutResult).toHaveLength(1);
+    expect(readFileSync(secretsPath(), 'utf8')).not.toContain('one-time-voucher');
+
+    const resumed = harness(
+      { redeem: redeemedResult({ extended: true, key: null, plan: '', expiresAt: '' }) },
+      () => NOW + 3_600_000,
+    );
+    expect(resumed.manager.pendingPurchase).toEqual({
+      product: 'max-30',
+      phase: 'redemption',
+      canReopen: false,
+    });
+    const encrypt = vi.spyOn(safeStorage, 'encryptString');
+    await expect(resumed.manager.reopen()).rejects.toThrow(/payment page/);
+    await expect(resumed.manager.poll()).resolves.toMatchObject({ redemptionPending: true });
+    await expect(resumed.manager.poll('abandon')).resolves.toMatchObject({
+      redemptionPending: true,
+    });
+    expect(resumed.calls.redeem).toEqual([]);
+    expect(encrypt).not.toHaveBeenCalled();
+    await expect(resumed.manager.poll('retry')).resolves.toMatchObject({
+      plan: 'max',
+      days: 30,
+      expiresAt: '2027-01-01',
+      stored: true,
+      planChanged: true,
+    });
+    expect(encrypt).toHaveBeenCalledExactlyOnceWith('sk-original');
+    expect(resumed.calls.checkoutResult).toEqual([]);
+    expect(resumed.calls.redeem).toEqual([['one-time-voucher', { renewKey: 'sk-original' }]]);
+    expect(storedPending()).toBe('');
+  });
+
+  it('retries a local write after renewal without redeeming twice', async () => {
+    writeApiKey('sk-original');
+    const reply = Promise.withResolvers<RedeemResult>();
+    const { manager, calls } = harness({
+      checkoutResult: readyResult({ key: null, code: 'top-up' }),
+      redeem: reply.promise,
+    });
+    await manager.start(product('pro-30'), { key: 'sk-original', plan: 'pro' });
+    const poll = manager.poll();
+    await Promise.resolve();
+    expect(calls.redeem).toHaveLength(1);
+    vi.spyOn(safeStorage, 'encryptString').mockImplementationOnce(() => {
+      throw new Error('encryption failed');
+    });
+    reply.resolve(redeemedResult({ extended: true, key: null }));
+    await expect(poll).rejects.toThrow('encryption failed');
+    await expect(manager.poll()).resolves.toMatchObject({ stored: true });
+    expect(calls.checkoutResult).toHaveLength(1);
+    expect(calls.redeem).toHaveLength(1);
+    expect(storedPending()).toBe('');
   });
 
   it('tells the buyer to check their email when nothing was returned', async () => {
@@ -530,29 +670,8 @@ describe('polling a checkout', () => {
 
     expect(status).toMatchObject({ status: 'ready', stored: false });
     expect(status.message).toMatch(/check your email/);
-    expect(manager.pendingProduct).toBeNull();
+    expect(manager.pendingPurchase).toBeNull();
     expect(readApiKey()).toBe('');
-  });
-});
-
-describe('cancelling a checkout', () => {
-  useTempProjectRoot('akagi-purchase');
-
-  it('forgets a checkout that was started', async () => {
-    const { manager } = harness();
-    await manager.start('pro-30');
-
-    manager.cancel();
-
-    expect(manager.pendingProduct).toBeNull();
-    expect(storedPending()).toBe('');
-  });
-
-  it('is harmless when nothing is in progress', () => {
-    const { manager } = harness();
-
-    expect(() => manager.cancel()).not.toThrow();
-    expect(manager.pendingProduct).toBeNull();
   });
 });
 
@@ -565,44 +684,84 @@ describe('resuming a stored checkout', () => {
     writeSecret(PENDING_SECRET, JSON.stringify(pending));
   }
 
-  it('restores a checkout that is still fresh', () => {
-    store({ checkoutId: 'ch_1', claimSecret: 'claim', product: 'pro-30', startedAt: NOW - 1000 });
-
-    expect(manager().pendingProduct).toBe('pro-30');
-    expect(storedPending()).not.toBe('');
+  it('rejects an untrusted stored URL while preserving the claim', async () => {
+    store({
+      ...CHECKOUT,
+      checkoutUrl: 'https://creem.io.invalid/checkout',
+      product: 'pro-30',
+      startedAt: NOW,
+    });
+    const { manager, opened } = harness({ checkoutResult: readyResult() });
+    await expect(manager.reopen()).rejects.toThrow(/not a Creem address/);
+    expect(opened).toEqual([]);
+    await expect(manager.poll()).resolves.toMatchObject({ stored: true });
   });
 
-  it('drops a checkout older than the session window', () => {
-    store({
-      checkoutId: 'ch_1',
-      claimSecret: 'claim',
-      product: 'pro-30',
-      startedAt: NOW - 7_200_000,
-    });
+  it('collects a legacy checkout without a stored URL', async () => {
+    store({ checkoutId: 'ch_1', claimSecret: 'claim', product: 'pro-30', startedAt: NOW - 1000 });
 
-    expect(manager().pendingProduct).toBeNull();
+    const restored = harness({ checkoutResult: readyResult() });
+    expect(restored.manager.pendingPurchase).toEqual({
+      product: 'pro-30',
+      phase: 'payment',
+      canReopen: false,
+    });
+    await expect(restored.manager.reopen()).rejects.toThrow(/payment page/);
+    await expect(restored.manager.poll()).resolves.toMatchObject({ stored: true });
+    expect(restored.opened).toEqual([]);
+  });
+
+  it('recovers an old payment after restart even when the first lookup is inconclusive', async () => {
+    store({ ...CHECKOUT, product: 'pro-30', startedAt: NOW - 7_200_000 });
+    const claim = storedPending();
+    const service: ServiceBehaviour = { checkoutResult: new Error('offline') };
+    const restored = harness(service);
+    expect(restored.manager.pendingPurchase).toEqual({
+      product: 'pro-30',
+      phase: 'payment',
+      canReopen: false,
+    });
+    await expect(restored.manager.poll()).rejects.toThrow('offline');
+    service.checkoutResult = { ...pendingResult(), status: 'unknown' };
+    await expect(restored.manager.poll('abandon')).rejects.toThrow(/confirm/);
+    expect(storedPending()).toBe(claim);
+
+    resetSecretCache();
+    const retry = harness({ checkoutResult: readyResult({ key: null, code: 'paid' }) });
+    await expect(retry.manager.poll()).resolves.toMatchObject({ status: 'ready', stored: true });
+    expect(retry.calls.checkoutResult).toEqual([['ch_1', 'claim-1']]);
+    expect(retry.calls.redeem).toEqual([['paid', undefined]]);
+    expect(readApiKey()).toBe('sk-redeemed');
     expect(storedPending()).toBe('');
+  });
+
+  it('removes an old claim when the server confirms expiry', async () => {
+    store({ ...CHECKOUT, product: 'pro-30', startedAt: NOW - 7_200_000 });
+    const { manager } = harness({ checkoutResult: { ...pendingResult(), status: 'expired' } });
+    await expect(manager.poll()).resolves.toMatchObject({ status: 'expired' });
+    expect(storedPending()).toBe('');
+    expect(manager.pendingPurchase).toBeNull();
   });
 
   it('drops a checkout that lost a field', () => {
     store({ checkoutId: 'ch_1', claimSecret: 'claim', startedAt: NOW });
     expect(storedPending()).not.toBe('');
 
-    expect(manager().pendingProduct).toBeNull();
+    expect(manager().pendingPurchase).toBeNull();
     expect(storedPending()).toBe('');
   });
 
   it('drops a checkout whose field survived as the wrong type', () => {
     store({ checkoutId: 'ch_1', claimSecret: 'claim', product: 'pro-30', startedAt: 'now' });
 
-    expect(manager().pendingProduct).toBeNull();
+    expect(manager().pendingPurchase).toBeNull();
     expect(storedPending()).toBe('');
   });
 
   it('drops a blank claim without clearing other credentials', () => {
     writeApiKey('existing');
     store({ checkoutId: 'ch_1', claimSecret: ' ', product: 'pro-30', startedAt: NOW });
-    expect(manager().pendingProduct).toBeNull();
+    expect(manager().pendingPurchase).toBeNull();
     expect(storedPending()).toBe('');
     resetSecretCache();
     expect(readApiKey()).toBe('existing');
@@ -611,12 +770,27 @@ describe('resuming a stored checkout', () => {
   it('drops a payload that is not an object at all', () => {
     store(['ch_1', 'claim', 'pro-30', NOW]);
 
-    expect(manager().pendingProduct).toBeNull();
+    expect(manager().pendingPurchase).toBeNull();
     expect(storedPending()).toBe('');
   });
 
+  it.each([{ renewal: { key: '' } }, { voucher: { code: 'incomplete' } }])(
+    'refuses to resume partially recorded renewal data %j',
+    (extra) => {
+      store({
+        checkoutId: 'id',
+        claimSecret: 'claim',
+        product: 'pro-30',
+        startedAt: NOW,
+        ...extra,
+      });
+      expect(manager().pendingPurchase).toBeNull();
+      expect(storedPending()).toBe('');
+    },
+  );
+
   it('has nothing to resume when no checkout was stored', () => {
-    expect(manager().pendingProduct).toBeNull();
+    expect(manager().pendingPurchase).toBeNull();
     expect(storedPending()).toBe('');
   });
 });

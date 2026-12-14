@@ -5,6 +5,7 @@ import {
   clampReactTimeout,
   InferenceClient,
   InferenceError,
+  isCreemUrl,
   REACT_TIMEOUT_MAX_MS,
   REACT_TIMEOUT_MIN_MS,
 } from '../../src/services/online/inference-client.js';
@@ -213,6 +214,11 @@ describe('the inference client', () => {
     });
   });
 
+  it('keeps an omitted plan unverified even on HTTP 200', async () => {
+    const { fetch } = fetchOnce({});
+    expect((await client(fetch).keyStatus()).plan).toBe('');
+  });
+
   it('drops model rows without an id', async () => {
     const { fetch } = fetchOnce({
       models: [
@@ -259,7 +265,7 @@ describe('the inference client', () => {
     expect(result.key).toBe('ot_live_new');
   });
 
-  it('opens a checkout only for a Creem link', async () => {
+  it('requests a key for a one-time product and reads the checkout details', async () => {
     const ok = fetchOnce({
       checkout_id: 'ch_1',
       checkout_url: 'https://checkout.creem.io/abc',
@@ -268,17 +274,11 @@ describe('the inference client', () => {
 
     const created = await client(ok.fetch).createCheckout('pro-30', true);
     expect(bodyOf(ok.calls[0])).toEqual({ product: 'pro-30', redeem: true });
-    expect(created.checkoutId).toBe('ch_1');
-
-    const evil = fetchOnce({
-      checkout_id: 'ch_2',
-      checkout_url: 'https://creem.io.example.com/steal',
-      claim_secret: 'claim',
+    expect(created).toEqual({
+      checkoutId: 'ch_1',
+      checkoutUrl: 'https://checkout.creem.io/abc',
+      claimSecret: 'claim',
     });
-
-    await expect(client(evil.fetch).createCheckout('pro-30', true)).rejects.toThrow(
-      /not a Creem link/,
-    );
   });
 
   it('omits redeem for a subscription, which rejects unknown fields', async () => {
@@ -327,5 +327,39 @@ describe('the inference client', () => {
       .catch((error: unknown) => error);
 
     expect((failure as InferenceError).kind).toBe('invalid-response');
+  });
+
+  it('redacts the renewal key when checkout is refused', async () => {
+    const rejected = fetchOnce({ error: 'invalid key XYZ' }, 400);
+    await expect(
+      client(rejected.fetch).createCheckout('max-30', false, 'XYZ'),
+    ).rejects.toMatchObject({
+      kind: 'renew_refused',
+      message: 'checkout failed (HTTP 400): invalid key ***',
+    });
+    expect(bodyOf(rejected.calls[0])).toEqual({ product: 'max-30', renew_key: 'XYZ' });
+  });
+
+  it.each(['Unknown product', 'Bad Request'])(
+    'does not misclassify a checkout error as a refused renewal for %s',
+    async (error) => {
+      const { fetch } = fetchOnce({ error }, 400);
+      await expect(client(fetch).createCheckout('max-30', false, KEY)).rejects.toMatchObject({
+        kind: 'http',
+      });
+    },
+  );
+});
+
+describe('the checkout URL policy', () => {
+  it.each([
+    ['https://creem.io/pay', true],
+    ['https://checkout.creem.io/pay', true],
+    ['http://creem.io/pay', false],
+    ['https://creem.io.example.com/steal', false],
+    ['https://example.net@creem.io/steal', false],
+    ['invalid', false],
+  ] as const)('classifies %s', (url, allowed) => {
+    expect(isCreemUrl(url)).toBe(allowed);
   });
 });

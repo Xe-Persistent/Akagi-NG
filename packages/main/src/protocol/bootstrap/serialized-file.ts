@@ -19,10 +19,9 @@ const HASH128_SIZE = 16;
 export const ClassId = {
   TextAsset: 49,
   MonoBehaviour: 114,
-  MonoScript: 115,
 } as const;
 
-export interface TypeTreeNode {
+interface TypeTreeNode {
   version: number;
   level: number;
   typeFlags: number;
@@ -34,14 +33,12 @@ export interface TypeTreeNode {
   children: TypeTreeNode[];
 }
 
-export interface SerializedType {
+interface SerializedType {
   classId: number;
-  isStripped: boolean;
-  scriptTypeIndex: number;
   node: TypeTreeNode | null;
 }
 
-export interface SerializedObject {
+interface SerializedObject {
   pathId: number;
   byteStart: number;
   byteSize: number;
@@ -49,7 +46,7 @@ export interface SerializedObject {
   type: SerializedType;
 }
 
-export type TypetreeValue =
+type TypetreeValue =
   number | boolean | string | Uint8Array | TypetreeValue[] | { [key: string]: TypetreeValue };
 
 const PRIMITIVES: Record<string, (reader: ByteReader) => number | boolean> = {
@@ -76,29 +73,14 @@ const PRIMITIVES: Record<string, (reader: ByteReader) => number | boolean> = {
 };
 
 export class SerializedFile {
-  readonly fileVersion: number;
-  readonly unityVersion: string;
-  readonly targetPlatform: number;
-  readonly types: SerializedType[];
-  readonly objects: SerializedObject[];
-
   private constructor(
     private readonly reader: ByteReader,
-    header: {
-      version: number;
-      unityVersion: string;
-      targetPlatform: number;
-      enableTypeTree: boolean;
-    },
-    types: SerializedType[],
-    objects: SerializedObject[],
-  ) {
-    this.fileVersion = header.version;
-    this.unityVersion = header.unityVersion;
-    this.targetPlatform = header.targetPlatform;
-    this.types = types;
-    this.objects = objects;
-  }
+    readonly fileVersion: number,
+    readonly unityVersion: string,
+    readonly targetPlatform: number,
+    readonly types: SerializedType[],
+    readonly objects: SerializedObject[],
+  ) {}
 
   static open(data: Uint8Array): SerializedFile {
     const reader = new ByteReader(data, 'be');
@@ -106,14 +88,14 @@ export class SerializedFile {
     reader.u32(); // Metadata size
     reader.u32(); // Total file size
     const version = reader.u32();
-    reader.u32(); // Data offset (repeated explicitly for version >= 22)
+    if (version < 14) {
+      throw new Error(`Unsupported serialized file version ${version} (14+ is required)`);
+    }
 
-    if (version < 9) throw new Error(`Unsupported serialized file version ${version}`);
-
+    let dataOffset = reader.u32();
     const endian: Endian = reader.boolean() ? 'be' : 'le';
     reader.readBytes(3); // Reserved
 
-    let dataOffset = 0;
     if (version >= 22) {
       reader.u32(); // Metadata size
       reader.i64(); // Total file size
@@ -122,40 +104,33 @@ export class SerializedFile {
     }
     reader.setEndian(endian);
 
-    const unityVersion = version >= 7 ? reader.stringToNull() : '';
-    const targetPlatform = version >= 8 ? reader.i32() : -1;
-    const enableTypeTree = version >= 13 ? reader.boolean() : true;
+    const unityVersion = reader.stringToNull();
+    const targetPlatform = reader.i32();
+    const enableTypeTree = reader.boolean();
 
     const typeCount = reader.i32();
     const types: SerializedType[] = [];
     for (let i = 0; i < typeCount; i++) {
-      types.push(readSerializedType(reader, version, enableTypeTree, false));
-    }
-
-    if (version >= 7 && version < 14) {
-      throw new Error(`Unsupported serialized file version ${version} (14+ is required)`);
+      types.push(readSerializedType(reader, version, enableTypeTree));
     }
 
     const objectCount = reader.i32();
     const objects: SerializedObject[] = [];
     for (let i = 0; i < objectCount; i++) {
-      if (version >= 14) reader.align(HEADER_ALIGNMENT);
+      reader.align(HEADER_ALIGNMENT);
       const pathId = reader.i64();
-      let byteStart = version >= 22 ? reader.i64() : reader.u32();
-      byteStart += dataOffset;
+      const byteStart = dataOffset + (version >= 22 ? reader.i64() : reader.u32());
       const byteSize = reader.u32();
       const typeId = reader.i32();
-      const type = version < 16 ? types.find((t) => t.classId === typeId) : types[typeId];
+      let type = version < 16 ? types.find((t) => t.classId === typeId) : types[typeId];
       if (!type) throw new Error(`Serialized file object #${i} references unknown type ${typeId}`);
+      if (version < 16) type = { classId: reader.u16(), node: type.node };
+      if (version < 17) reader.i16();
+      if (version === 15 || version === 16) reader.u8();
       objects.push({ pathId, byteStart, byteSize, typeId, type });
     }
 
-    return new SerializedFile(
-      reader,
-      { version, unityVersion, targetPlatform, enableTypeTree },
-      types,
-      objects,
-    );
+    return new SerializedFile(reader, version, unityVersion, targetPlatform, types, objects);
   }
 
   objectsOfClass(classId: number): SerializedObject[] {
@@ -188,79 +163,44 @@ export class SerializedFile {
       throw new Error(`Object ${object.pathId} is not a TextAsset`);
     }
 
-    const scriptNode = object.type.node?.children.find((child) => child.name === 'm_Script');
-    const scriptIsString = scriptNode ? scriptNode.type === 'string' : true;
-
     const saved = this.reader.position;
     try {
       this.reader.position = object.byteStart;
       const name = readAlignedString(this.reader);
       const length = this.reader.i32();
       if (length < 0) throw new Error(`TextAsset ${object.pathId} has a negative payload length`);
-      const script = this.reader.readBytes(length).slice();
-      if (scriptIsString) this.reader.align(HEADER_ALIGNMENT);
-      return { name, script };
+      return { name, script: this.reader.readBytes(length).slice() };
     } finally {
       this.reader.position = saved;
     }
   }
 }
 
-/**
- * Whether a serialized type carries a script id before its old type hash.
- *
- * Unity's three ways to say "this type is backed by a script": a reference type
- * with a script index, a pre-16 file that flags it with a negative class id, and
- * a v16+ file whose type is a MonoBehaviour.
- */
-function hasScriptId(
-  version: number,
-  classId: number,
-  isRefType: boolean,
-  scriptTypeIndex: number,
-): boolean {
-  if (isRefType && scriptTypeIndex >= 0) return true;
-  return version < 16 ? classId < 0 : classId === ClassId.MonoBehaviour;
-}
-
 function readSerializedType(
   reader: ByteReader,
   version: number,
   enableTypeTree: boolean,
-  isRefType: boolean,
 ): SerializedType {
   const classId = reader.i32();
-  const isStripped = version >= 16 ? reader.boolean() : false;
-  const scriptTypeIndex = version >= 17 ? reader.i16() : -1;
+  if (version >= 16) reader.boolean();
+  if (version >= 17) reader.i16();
 
-  if (version >= 13) {
-    if (hasScriptId(version, classId, isRefType, scriptTypeIndex)) {
-      reader.readBytes(HASH128_SIZE); // Script id
-    }
-    reader.readBytes(HASH128_SIZE); // Old type hash
+  const hasScriptId = version < 16 ? classId < 0 : classId === ClassId.MonoBehaviour;
+  if (hasScriptId) {
+    reader.readBytes(HASH128_SIZE); // Script id
   }
+  reader.readBytes(HASH128_SIZE); // Old type hash
 
   let node: TypeTreeNode | null = null;
   if (enableTypeTree) {
-    if (version >= 12 || version === 10) {
-      node = readBlobTypetree(reader, version);
-    } else {
-      throw new Error(`Unsupported type tree encoding for serialized file version ${version}`);
-    }
-  }
-
-  if (version >= 21) {
-    if (isRefType) {
-      reader.stringToNull();
-      reader.stringToNull();
-      reader.stringToNull();
-    } else {
+    node = readBlobTypetree(reader, version);
+    if (version >= 21) {
       const dependencyCount = reader.i32();
       for (let i = 0; i < dependencyCount; i++) reader.i32();
     }
   }
 
-  return { classId, isStripped, scriptTypeIndex, node };
+  return { classId, node };
 }
 
 /**

@@ -11,6 +11,8 @@ import { BinaryWriter } from '../binary-writer.js';
 
 const VERSION = 21;
 const HASH128 = 16;
+const DATA_OFFSET = 512;
+const OBJECT_OFFSET = 16;
 
 /** One type-tree node in the compact ("blob") encoding, version 19 and up. */
 interface Node {
@@ -72,16 +74,21 @@ function textAssetTree(rootName?: number) {
 interface BuildOptions {
   version?: number;
   classId?: number;
-  tree?: Uint8Array;
+  tree?: Uint8Array | null;
+  objectCount?: number;
   /** Overrides the payload bytes written after the aligned name. */
   payload?: string;
   typeId?: number;
 }
 
-/** A minimal file with one type and one object, both big-endian. */
 function serializedFile(options: BuildOptions = {}) {
-  const version = options.version ?? VERSION;
-  const classId = options.classId ?? ClassId.TextAsset;
+  const {
+    version = VERSION,
+    classId = ClassId.TextAsset,
+    objectCount = 1,
+    tree = textAssetTree(),
+  } = options;
+  const typeClassId = version < 16 && classId === ClassId.MonoBehaviour ? -1 : classId;
 
   const payload = encoder.encode(options.payload ?? 'return 1');
 
@@ -90,49 +97,44 @@ function serializedFile(options: BuildOptions = {}) {
   body.raw(payload).align();
   const objectBytes = body.finish();
 
-  const header = new BinaryWriter()
+  const writer = new BinaryWriter()
     .u32(0) // metadata size
     .u32(0) // total file size
     .u32(version)
-    .u32(0) // data offset, repeated for version 22 and up
+    .u32(version >= 22 ? 0 : DATA_OFFSET)
     .u8(1) // big-endian from here on
-    .raw(new Uint8Array(3)) // reserved
+    .raw(new Uint8Array(3)); // reserved
+  if (version >= 22) writer.u32(0).i64(0).i64(DATA_OFFSET).i64(0);
+  writer
     .cstring('2022.3.0f1')
     .i32(19) // target platform
-    .u8(1); // type trees enabled
+    .u8(tree ? 1 : 0)
+    .i32(1)
+    .i32(typeClassId);
+  if (version >= 16) writer.u8(0); // is stripped
+  if (version >= 17) writer.i16(-1); // script type index
+  if (classId === ClassId.MonoBehaviour) writer.raw(new Uint8Array(HASH128));
+  writer.raw(new Uint8Array(HASH128)); // old type hash
+  if (tree) {
+    writer.raw(tree);
+    if (version >= 21) writer.i32(0); // dependency count
+  }
 
-  const types = new BinaryWriter().i32(1);
-  types.i32(classId); // class id
-  if (version >= 16) types.u8(0); // is stripped
-  if (version >= 17) types.i16(-1); // script type index
-  if (version >= 13) types.raw(new Uint8Array(HASH128)); // old type hash
-  if (version >= 12) types.raw(options.tree ?? textAssetTree());
-  if (version >= 21) types.i32(0); // dependency count
+  writer.i32(objectCount);
+  for (let i = 0; i < objectCount; i++) {
+    writer.align().i64(i + 1);
+    const offset = OBJECT_OFFSET + i * objectBytes.length;
+    if (version >= 22) writer.i64(offset);
+    else writer.u32(offset);
+    writer.u32(objectBytes.length).i32(options.typeId ?? (version < 16 ? typeClassId : 0));
+    if (version < 16) writer.u16(classId);
+    if (version < 17) writer.i16(-1);
+    if (version === 15 || version === 16) writer.u8(0);
+  }
 
-  const headerBytes = header.finish();
-  const typesBytes = types.finish();
-
-  // The object count is read where the type table ends; each entry after it is
-  // aligned to four bytes from the start of the file.
-  const objects = new BinaryWriter().i32(1);
-  const padding = (4 - ((headerBytes.length + typesBytes.length + objects.length) % 4)) % 4;
-  objects.raw(new Uint8Array(padding));
-  const entryStart = objects.length;
-  objects.i64(1); // path id
-  objects.u32(0); // byte start, filled in below
-  objects.u32(objectBytes.length); // byte size
-  objects.i32(options.typeId ?? 0);
-
-  const byteStart = headerBytes.length + typesBytes.length + entryStart + 20;
-  const objectsBytes = objects.finish();
-  new DataView(objectsBytes.buffer, objectsBytes.byteOffset).setUint32(entryStart + 8, byteStart);
-
-  return new BinaryWriter()
-    .raw(headerBytes)
-    .raw(typesBytes)
-    .raw(objectsBytes)
-    .raw(objectBytes)
-    .finish();
+  writer.raw(new Uint8Array(DATA_OFFSET + OBJECT_OFFSET - writer.length));
+  for (let i = 0; i < objectCount; i++) writer.raw(objectBytes);
+  return writer.finish();
 }
 
 describe('a serialized file', () => {
@@ -143,7 +145,7 @@ describe('a serialized file', () => {
     expect(file.unityVersion).toBe('2022.3.0f1');
     expect(file.targetPlatform).toBe(19);
     expect(file.types).toHaveLength(1);
-    expect(file.types[0]).toMatchObject({ classId: ClassId.TextAsset, isStripped: false });
+    expect(file.types[0]?.classId).toBe(ClassId.TextAsset);
   });
 
   it('finds the type tree children of an object', () => {
@@ -153,15 +155,30 @@ describe('a serialized file', () => {
     expect(node?.children.map((child) => child.name)).toEqual(['m_Name', 'm_Script']);
   });
 
-  it('reads a TextAsset payload as raw bytes', () => {
-    const file = SerializedFile.open(serializedFile({ payload: 'local x = 1' }));
+  it.each([21, 22, 23])('reads a TextAsset relative to the v%i data offset', (version) => {
+    const file = SerializedFile.open(serializedFile({ version, payload: 'local x = 1' }));
     const [asset] = file.objectsOfClass(ClassId.TextAsset);
 
+    expect(asset?.byteStart).toBe(DATA_OFFSET + OBJECT_OFFSET);
     const read = file.readTextAsset(asset!);
 
     expect(read.name).toBe('a');
     expect(new TextDecoder().decode(read.script)).toBe('local x = 1');
   });
+
+  it.each([14, 15, 16, 17, 21, 22])(
+    'reads consecutive objects without a v%i type tree',
+    (version) => {
+      const file = SerializedFile.open(serializedFile({ version, tree: null, objectCount: 2 }));
+      const assets = file.objectsOfClass(ClassId.TextAsset);
+      expect(assets.map((asset) => asset.pathId)).toEqual([1, 2]);
+      expect(file.readTextAsset(assets[1]!)).toEqual({
+        name: 'a',
+        script: encoder.encode('return 1'),
+      });
+      expect(() => file.readTypetree(assets[1]!)).toThrow('has no type tree');
+    },
+  );
 
   it('walks the type tree into plain values', () => {
     const file = SerializedFile.open(serializedFile({ payload: 'local x = 1' }));
@@ -197,12 +214,10 @@ describe('a serialized file', () => {
     ).toThrow('Empty type tree blob');
   });
 
-  it('rejects a version it cannot parse', () => {
-    expect(() => SerializedFile.open(serializedFile({ version: 8 }))).toThrow(
-      'Unsupported serialized file version 8',
-    );
-    expect(() => SerializedFile.open(serializedFile({ version: 13 }))).toThrow(
-      'Unsupported serialized file version 13 (14+ is required)',
+  it.each([8, 13])('rejects v%i before reading the remaining header', (version) => {
+    const header = new BinaryWriter().u32(0).u32(0).u32(version).finish();
+    expect(() => SerializedFile.open(header)).toThrow(
+      `Unsupported serialized file version ${version} (14+ is required)`,
     );
   });
 
@@ -212,12 +227,20 @@ describe('a serialized file', () => {
     );
   });
 
-  it('refuses to read a non-TextAsset as one', () => {
-    const file = SerializedFile.open(
-      serializedFile({ classId: ClassId.MonoScript, tree: textAssetTree() }),
-    );
-    const [object] = file.objects;
+  it.each([14, 15, 16, 21, 22])(
+    'recognizes a v%i MonoBehaviour and refuses to read it as a TextAsset',
+    (version) => {
+      const file = SerializedFile.open(
+        serializedFile({
+          version,
+          classId: ClassId.MonoBehaviour,
+          tree: version < 19 ? null : textAssetTree(),
+        }),
+      );
+      const objects = file.objectsOfClass(ClassId.MonoBehaviour);
 
-    expect(() => file.readTextAsset(object!)).toThrow('is not a TextAsset');
-  });
+      expect(objects).toHaveLength(1);
+      expect(() => file.readTextAsset(objects[0]!)).toThrow('is not a TextAsset');
+    },
+  );
 });

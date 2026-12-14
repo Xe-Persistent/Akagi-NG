@@ -40,7 +40,7 @@ export const REQUIRED_MESSAGES = [
   'GameEndResult',
 ];
 
-export interface ProtoServiceMethod {
+interface ProtoServiceMethod {
   request: string;
   response: string;
 }
@@ -53,7 +53,7 @@ export interface ProtoConfig {
   service?: Record<string, Record<string, ProtoServiceMethod | null>>;
 }
 
-export interface MessageDescriptorJson {
+interface MessageDescriptorJson {
   fields: Record<string, { type: string; id: number; rule?: string }>;
   nested?: Record<string, unknown>;
 }

@@ -29,7 +29,7 @@ export interface ProtocolSources {
   bundleHash: string;
 }
 
-export interface BootstrapMeta {
+interface BootstrapMeta {
   issuer: string;
   productVersion: string;
   bundleHash: string;
@@ -51,7 +51,7 @@ export interface BootstrapResult {
   warnings: string[];
 }
 
-export interface BootstrapOptions {
+interface BootstrapOptions {
   log?: BootstrapLogger;
   timeoutMs?: number;
   /** Previously shipped descriptor, used for the change summary. */
@@ -68,9 +68,7 @@ export function collectProtocolAssetPaths(assetPaths: string[]): string[] {
 }
 
 /** Downloads the Lua descriptor scripts and `proto_config.bytes` from the client. */
-export async function fetchProtocolSources(
-  options: BootstrapOptions = {},
-): Promise<ProtocolSources> {
+async function fetchProtocolSources(options: BootstrapOptions = {}): Promise<ProtocolSources> {
   const log = options.log ?? silentLogger;
   const client = new MajsoulAssetClient({ log, timeoutMs: options.timeoutMs });
 

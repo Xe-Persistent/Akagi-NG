@@ -30,7 +30,7 @@ const USER_AGENT =
   'Chrome/124.0.0.0 Safari/537.36';
 const DEFAULT_TIMEOUT_MS = 60_000;
 
-export interface MajsoulClientBuild {
+interface MajsoulClientBuild {
   /** Build channel, e.g. `chs_t` for the global WebGL client. */
   issuer: string;
   /** Unity `productVersion`, e.g. `4.0.47`. */
@@ -39,17 +39,17 @@ export interface MajsoulClientBuild {
   origin: string;
 }
 
-export interface BundleDescriptor {
+interface BundleDescriptor {
   name: string;
   fileSize: number;
 }
 
-export interface AssetDescriptor {
+interface AssetDescriptor {
   assetPath: string;
   ownerBundleIndex: number;
 }
 
-export interface BundleInfo {
+interface BundleInfo {
   bundleInfos: BundleDescriptor[];
   assetInfos: AssetDescriptor[];
 }
@@ -65,7 +65,7 @@ interface BundleSetting {
   warehouseSettingPath?: string;
 }
 
-export interface MajsoulAssetClientOptions {
+interface MajsoulAssetClientOptions {
   log?: BootstrapLogger;
   timeoutMs?: number;
 }

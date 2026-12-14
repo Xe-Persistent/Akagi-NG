@@ -59,7 +59,7 @@ export interface ProtoField {
   typeFqn?: string;
 }
 
-export interface ProtoEnumValue {
+interface ProtoEnumValue {
   name: string;
   number: number;
   index: number;

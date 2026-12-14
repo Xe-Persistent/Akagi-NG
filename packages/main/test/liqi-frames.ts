@@ -11,7 +11,9 @@ import * as protobuf from 'protobufjs';
 import { decodeWrapper } from '../src/protocol/majsoul/liqi.js';
 
 const liqiJson = fileURLToPath(new URL('../../../assets/liqi.json', import.meta.url));
-const root = protobuf.Root.fromJSON(JSON.parse(readFileSync(liqiJson, 'utf8')));
+const root = protobuf.Root.fromJSON(
+  JSON.parse(readFileSync(liqiJson, 'utf8')) as protobuf.INamespace,
+);
 
 /** Encodes one `lq.*` message from a plain object. */
 export function encodeMessage(name: string, value: Record<string, unknown>): Buffer {

@@ -5,5 +5,6 @@
     "source.fixAll.eslint": "explicit"
   },
   "eslint.workingDirectories": [{ "mode": "auto" }],
-  "css.lint.unknownAtRules": "ignore"
+  "css.lint.unknownAtRules": "ignore",
+  "rust-analyzer.linkedProjects": ["packages/rust_engine/Cargo.toml"]
 }

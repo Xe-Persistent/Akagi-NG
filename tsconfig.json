@@ -12,10 +12,10 @@
     "noUnusedParameters": true,
     "isolatedModules": true,
     "verbatimModuleSyntax": true,
-    "skipLibCheck": true,
     "types": [],
     "noEmit": true,
-    "allowJs": true
+    "allowJs": true,
+    "checkJs": true
   },
   "include": ["vitest.config.ts", "eslint.config.mjs"]
 }

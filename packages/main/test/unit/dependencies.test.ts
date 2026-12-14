@@ -56,10 +56,18 @@ function packageName(specifier: string): string {
   return specifier.startsWith('@') ? parts.slice(0, 2).join('/') : parts[0]!;
 }
 
+interface WorkspaceManifest {
+  name: string;
+  dependencies?: Record<string, string>;
+  devDependencies?: Record<string, string>;
+}
+
 function manifest(workspace: string) {
-  const json = JSON.parse(readFileSync(join(repoRoot, workspace, 'package.json'), 'utf8'));
+  const json = JSON.parse(
+    readFileSync(join(repoRoot, workspace, 'package.json'), 'utf8'),
+  ) as WorkspaceManifest;
   return {
-    name: json.name as string,
+    name: json.name,
     dependencies: Object.keys(json.dependencies ?? {}),
     devDependencies: Object.keys(json.devDependencies ?? {}),
   };

@@ -1,15 +1,5 @@
-//! Live inference engine: maintains a riichienv-core game state from mjai
-//! events and, at our decision points, runs the CNN to pick a **legal** action.
-//!
-//! Transport-agnostic: it consumes `riichienv_core::replay::MjaiEvent` and
-//! returns a schema-agnostic [`BotAction`] (mjai tile strings), which the
-//! Akagi-side `NativeBot` maps to Akagi's own mjai event type. This keeps
-//! `native_bot` free of any Akagi dependency.
-//!
-//! `decide()` is read-only with respect to game *state*: our own chosen action
-//! is NOT applied here. In Akagi, every action (ours included) echoes back
-//! through the mjai bus and is applied via [`Engine::feed`], so applying it in
-//! `decide()` too would double-count.
+//! Only incoming MJAI events advance the live game. Recommendations and
+//! riichi simulations leave the table unchanged.
 
 use anyhow::{Context, Result};
 use riichienv_core::action::{Action, ActionType};
@@ -20,8 +10,8 @@ use riichienv_core::state::GameState;
 use riichienv_core::state_3p::GameState3P;
 
 use crate::action_codec::rank_by_logits;
-use crate::adapt::{obs_and_legal_3p, obs_and_legal_4p};
-use crate::mjai_compat::{parse_line, sanitize_3p};
+use crate::adapt::{DecisionInput, observe_3p, observe_4p};
+use crate::mjai_compat::parse_line;
 use crate::model::Model;
 
 /// How many ranked candidates the engine surfaces for the HUD's multi-row
@@ -32,20 +22,15 @@ const SHOW_TOP_N: usize = 3;
 /// candidate row the HUD renders under a `reach` recommendation.
 const LOOKAHEAD_TOP_N: usize = 5;
 
-/// A schema-agnostic bot reply, ready to be mapped to Akagi's `MjaiEvent`.
-/// All tiles are mjai strings (e.g. `"5mr"`, `"P"`).
-#[derive(Debug, Clone, PartialEq, serde::Serialize)]
+#[derive(Debug, PartialEq, serde::Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
-pub enum BotAction {
+enum BotAction {
     Dahai {
         pai: String,
         tsumogiri: bool,
     },
-    /// Riichi declaration; `pai` is the predicted riichi discard (mjai must
-    /// carry it or autoplay stalls). Always non-empty on [`Decision::action`] —
-    /// `decide` drops a riichi it can't name a discard for. Runner-up
-    /// `candidates` rows carry an empty `pai`: they only decorate the HUD, and
-    /// predicting a discard for each would run the model once per row.
+    /// Only a top-ranked riichi names its discard. A lower-ranked riichi
+    /// uses the decision's lookahead for display.
     Reach {
         pai: String,
     },
@@ -85,137 +70,67 @@ pub enum BotAction {
 }
 
 /// Our seat's decision at a given point.
-#[derive(serde::Serialize)]
+#[derive(Debug, PartialEq, serde::Serialize)]
 pub struct Decision {
-    pub action: BotAction,
-    /// Top legal actions ranked by policy probability (best first). `action`
-    /// is `candidates[0].0`; the rest are the runner-up recommendations the HUD
-    /// shows as a top-N card. Probabilities are a softmax over the legal set.
-    pub candidates: Vec<(BotAction, f32)>,
-    /// Raw action logits (indexed by the mode's action space).
-    pub logits: Vec<f32>,
-    /// The full legal set (before the top-N cut in `candidates`) held exactly
-    /// one action, so this "decision" is forced — any policy, local or remote,
-    /// can only play `action`.
-    pub forced: bool,
-    /// Riichi lookahead: the discards the model would pick right after
-    /// declaring riichi, best first.
-    ///
-    /// This is an **estimate of the hand after the declaration**, so it belongs
-    /// to the decision rather than to one row: it is filled whenever riichi is
-    /// *offered*, even when it ranks below a plain discard, and `candidates`
-    /// order does not change it. It costs one extra forward pass on a clone, so
-    /// it is skipped entirely when riichi is not in the ranking.
+    /// Normalize over all legal action IDs before selecting the top candidates.
+    candidates: Vec<(BotAction, f32)>,
+    /// True when exactly one action was legal before deduplication and truncation.
+    forced: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub riichi_lookahead: Vec<LookaheadCandidate>,
+    riichi_lookahead: Vec<LookaheadCandidate>,
 }
 
 /// A tile the model would discard if it declared riichi right now.
-#[derive(Debug, Clone, serde::Serialize)]
-pub struct LookaheadCandidate {
+#[derive(Debug, PartialEq, serde::Serialize)]
+struct LookaheadCandidate {
     /// mjai tile string, e.g. `"5mr"`.
-    pub pai: String,
+    pai: String,
     /// Policy probability of that discard, softmaxed over the riichi discards.
-    pub prob: f32,
+    prob: f32,
 }
 
-enum Backend {
+#[derive(Clone)]
+enum Table {
     Four {
         state: Box<GameState>,
-        model: Model,
+        /// The next event tells us whether play continues after a win in Xuezhan.
+        after_hora: bool,
     },
-    Three {
-        state: Box<GameState3P>,
-        model: Model,
-    },
+    Three(Box<GameState3P>),
 }
 
-pub struct Engine {
-    backend: Backend,
-    seat: u8,
-    num_players: u8,
-    /// Whether the event applied last was a win. The next event decides whether
-    /// that win ended the hand or was a mid-hand settlement (`crate::xuezhan`),
-    /// which the mjai stream only tells apart by what follows it.
-    after_hora: bool,
-}
-
-impl Engine {
-    /// Construct for `num_players`, loading weights from a safetensors buffer.
-    pub fn new(model_bytes: Vec<u8>, num_players: u8, seat: u8) -> Result<Self> {
-        Self::with_closed_kan_rule(model_bytes, num_players, seat, true)
-    }
-
-    pub(crate) fn with_closed_kan_rule(
-        model_bytes: Vec<u8>,
-        num_players: u8,
-        seat: u8,
-        can_rob_closed_kan: bool,
-    ) -> Result<Self> {
-        let rule = GameRule {
-            allows_ron_on_ankan_for_kokushi_musou: can_rob_closed_kan,
-            ..GameRule::default_tenhou()
-        };
-        let model = Model::from_safetensors(model_bytes, num_players)?;
-        let backend = if num_players == 3 {
-            Backend::Three {
-                state: Box::new(GameState3P::new(0, true, None, 0, rule)),
-                model,
-            }
+impl Table {
+    fn new(num_players: u8, rule: GameRule) -> Self {
+        if num_players == 3 {
+            Self::Three(Box::new(GameState3P::new(0, true, None, 0, rule)))
         } else {
-            Backend::Four {
+            Self::Four {
                 state: Box::new(GameState::new(0, true, None, 0, rule)),
-                model,
-            }
-        };
-        Ok(Self {
-            backend,
-            seat,
-            num_players,
-            after_hora: false,
-        })
-    }
-
-    /// Reset to a fresh game while keeping the loaded weights.
-    pub fn reset(&mut self) {
-        match &mut self.backend {
-            Backend::Four { state, .. } => **state = GameState::new(0, true, None, 0, state.rule),
-            Backend::Three { state, .. } => {
-                **state = GameState3P::new(0, true, None, 0, state.rule)
+                after_hora: false,
             }
         }
-        self.after_hora = false;
     }
 
-    pub fn seat(&self) -> u8 {
-        self.seat
+    fn num_players(&self) -> u8 {
+        match self {
+            Self::Four { .. } => 4,
+            Self::Three(_) => 3,
+        }
     }
 
-    pub fn set_seat(&mut self, seat: u8) {
-        self.seat = seat;
+    fn observe(&mut self, seat: u8) -> DecisionInput {
+        match self {
+            Self::Four { state, .. } => observe_4p(state, seat),
+            Self::Three(state) => observe_3p(state, seat),
+        }
     }
 
-    pub fn num_players(&self) -> u8 {
-        self.num_players
-    }
-
-    /// Drive one already-parsed mjai event through the engine.
-    ///
-    /// Sanma events are sanitized first: Tenhou sanma logs carry 4-element
-    /// `scores`/`tehais` arrays that a 3-seat `GameState3P` would index out of
-    /// bounds on. Akagi's live bridge builds its events itself and never trips
-    /// this, but the extractor's logs do.
-    ///
-    /// This can only fix what survives parsing. Raw JSONL needs
-    /// [`Engine::feed_line`] (or [`crate::mjai_compat::parse_line`]): a sanma
-    /// log's `nukidora` has to be renamed to `kita` *before* serde sees it, or
-    /// it deserializes into `MjaiEvent::Other` and the event is lost.
-    pub fn feed(&mut self, ev: MjaiEvent) {
+    fn apply(&mut self, ev: MjaiEvent, seat: u8) {
         let ankan = matches!(ev, MjaiEvent::Ankan { .. });
-        match &mut self.backend {
-            Backend::Four { state, .. } => {
-                crate::xuezhan::before_event(state, self.after_hora, &ev);
-                self.after_hora = matches!(ev, MjaiEvent::Hora { .. });
+        match self {
+            Self::Four { state, after_hora } => {
+                crate::xuezhan::before_event(state, *after_hora, &ev);
+                *after_hora = matches!(ev, MjaiEvent::Hora { .. });
                 state.apply_mjai_event(ev);
                 // 0.4.12 checks the river for kokushi, but skips missed wins.
                 if ankan {
@@ -225,17 +140,13 @@ impl Engine {
                     });
                 }
             }
-            Backend::Three { state, .. } => {
-                let mut ev = ev;
-                sanitize_3p(&mut ev);
+            Self::Three(state) => {
                 let kita = matches!(ev, MjaiEvent::Kita { .. });
                 state.apply_mjai_event(ev);
                 // The replay path supplies the ron target, but the observation
                 // still reads the previous discard instead of the exposed North.
-                if kita {
-                    if let Some(ron) = state.decision_points[self.seat as usize].first() {
-                        state.last_discard = ron.target.zip(ron.tile);
-                    }
+                if kita && let Some(ron) = state.decision_points[seat as usize].first() {
+                    state.last_discard = ron.target.zip(ron.tile);
                 } else if ankan {
                     state.active_players.retain(|&seat| {
                         let p = &state.players[seat as usize];
@@ -245,122 +156,105 @@ impl Engine {
             }
         }
     }
+}
 
-    /// Drive one raw mjai JSONL line through the engine, applying both
-    /// compatibility fixups. Returns `false` for a line the engine doesn't model
-    /// (blank, malformed, or an event type riichienv has no variant for), which
-    /// callers replaying a log simply skip.
-    pub fn feed_line(&mut self, line: &str) -> bool {
-        match parse_line(line, self.num_players) {
-            Some(ev) => {
-                self.feed(ev);
-                true
-            }
-            None => false,
-        }
+pub struct Engine {
+    table: Table,
+    model: Model,
+    seat: u8,
+}
+
+impl Engine {
+    pub fn new(
+        model_bytes: Vec<u8>,
+        num_players: u8,
+        seat: u8,
+        can_rob_closed_kan: bool,
+    ) -> Result<Self> {
+        let rule = GameRule {
+            allows_ron_on_ankan_for_kokushi_musou: can_rob_closed_kan,
+            ..GameRule::default_tenhou()
+        };
+        Ok(Self {
+            model: Model::from_safetensors(model_bytes, num_players)?,
+            table: Table::new(num_players, rule),
+            seat,
+        })
     }
 
-    /// Decide our action at the current state. `None` if we currently have no
-    /// legal action (not our turn / nothing to respond to).
-    pub fn decide(&mut self) -> Result<Option<Decision>> {
-        let seat = self.seat;
-        let (mut ranked, logits, last_discarder, drawn, chosen_reach_discard, reach_ranked, forced) =
-            match &mut self.backend {
-                Backend::Four { state, model } => {
-                    // `last_discard` is `(discarder_pid, tile)`.
-                    let last_discarder = state.last_discard.map(|(pid, _tile)| pid);
-                    let drawn = state.drawn_tile;
-                    let (obs, legal) = obs_and_legal_4p(state, seat);
-                    if legal.is_empty() {
-                        return Ok(None);
-                    }
-                    // Forced ⇔ the *legal* set is a singleton — `ranked` is cut
-                    // to SHOW_TOP_N below, so its length can't be used for this.
-                    let forced = legal.len() == 1;
-                    let logits = model.forward_logits(&obs)?;
-                    let ranked = rank_by_logits(&legal, &logits, 4, SHOW_TOP_N);
-                    let Some((top, _)) = ranked.first() else {
-                        return Ok(None);
-                    };
-                    let offers_reach = ranked
-                        .iter()
-                        .any(|(a, _)| a.action_type == ActionType::Riichi);
-                    let reach_ranked = if offers_reach {
-                        rank_reach_discards(state, model, seat, 4)
-                    } else {
-                        Vec::new()
-                    };
-                    let chosen_reach_discard = if top.action_type == ActionType::Riichi {
-                        reach_ranked.first().map(|(tile, _)| *tile)
-                    } else {
-                        None
-                    };
-                    (
-                        ranked,
-                        logits,
-                        last_discarder,
-                        drawn,
-                        chosen_reach_discard,
-                        reach_ranked,
-                        forced,
-                    )
-                }
-                Backend::Three { state, model } => {
-                    let last_discarder = state.last_discard.map(|(pid, _tile)| pid);
-                    let drawn = state.drawn_tile;
-                    let (obs, legal) = obs_and_legal_3p(state, seat);
-                    if legal.is_empty() {
-                        return Ok(None);
-                    }
-                    let forced = legal.len() == 1;
-                    let logits = model.forward_logits(&obs)?;
-                    let ranked = rank_by_logits(&legal, &logits, 3, SHOW_TOP_N);
-                    let Some((top, _)) = ranked.first() else {
-                        return Ok(None);
-                    };
-                    let offers_reach = ranked
-                        .iter()
-                        .any(|(a, _)| a.action_type == ActionType::Riichi);
-                    let reach_ranked = if offers_reach {
-                        rank_reach_discards_3p(state, model, seat)
-                    } else {
-                        Vec::new()
-                    };
-                    let chosen_reach_discard = if top.action_type == ActionType::Riichi {
-                        reach_ranked.first().map(|(tile, _)| *tile)
-                    } else {
-                        None
-                    };
-                    (
-                        ranked,
-                        logits,
-                        last_discarder,
-                        drawn,
-                        chosen_reach_discard,
-                        reach_ranked,
-                        forced,
-                    )
-                }
-            };
+    pub fn reset(&mut self) {
+        let rule = match &self.table {
+            Table::Four { state, .. } => state.rule,
+            Table::Three(state) => state.rule,
+        };
+        self.table = Table::new(self.table.num_players(), rule);
+    }
 
-        if chosen_reach_discard.is_none()
-            && matches!(ranked.first(), Some((a, _)) if a.action_type == ActionType::Riichi)
-        {
-            ranked.retain(|(a, _)| a.action_type != ActionType::Riichi);
+    pub fn feed_line(&mut self, line: &str) -> bool {
+        let Some(ev) = parse_line(line, self.table.num_players()) else {
+            return false;
+        };
+        self.table.apply(ev, self.seat);
+        true
+    }
+
+    fn rank(&self, input: &DecisionInput, limit: usize) -> Result<Vec<(Action, f32)>> {
+        if input.legal.is_empty() {
+            return Ok(Vec::new());
+        }
+        let logits = self.model.forward_logits(&input.features.encode())?;
+        Ok(rank_by_logits(
+            &input.legal,
+            &logits,
+            input.features.num_players,
+            limit,
+        ))
+    }
+
+    fn rank_reach_discards(&self) -> Result<Vec<(u8, f32)>> {
+        let mut table = self.table.clone();
+        table.apply(
+            MjaiEvent::Reach {
+                actor: self.seat as usize,
+            },
+            self.seat,
+        );
+        let input = table.observe(self.seat);
+        let ranked = self.rank(&input, input.legal.len())?;
+        Ok(lookahead_from_ranked(ranked))
+    }
+
+    pub fn decide(&mut self) -> Result<Option<Decision>> {
+        let input = self.table.observe(self.seat);
+        let mut ranked = self.rank(&input, SHOW_TOP_N)?;
+        let reach = ranked
+            .iter()
+            .position(|(action, _)| action.action_type == ActionType::Riichi);
+        let lookahead = if reach.is_some() {
+            self.rank_reach_discards().unwrap_or_default()
+        } else {
+            Vec::new()
+        };
+
+        // A top-ranked riichi needs a discard. Keep the other moves if lookahead fails.
+        if reach == Some(0) && lookahead.is_empty() {
+            ranked.remove(0);
         }
         if ranked.is_empty() {
             return Ok(None);
         }
 
-        let candidates =
-            build_candidates(&ranked, seat, last_discarder, drawn, chosen_reach_discard)?;
-        let action = candidates[0].0.clone();
+        let candidates = build_candidates(
+            &ranked,
+            self.seat,
+            input.last_discarder,
+            input.features.drawn_tile,
+            lookahead.first().map(|&(tile, _)| tile),
+        )?;
         Ok(Some(Decision {
-            action,
             candidates,
-            logits,
-            forced,
-            riichi_lookahead: reach_ranked
+            forced: input.legal.len() == 1,
+            riichi_lookahead: lookahead
                 .into_iter()
                 .map(|(tile, prob)| LookaheadCandidate {
                     pai: tid_to_mjai(tile),
@@ -368,22 +262,6 @@ impl Engine {
                 })
                 .collect(),
         }))
-    }
-
-    /// The tile the local model would discard if it declared riichi right now,
-    /// as an mjai string. Used by the API-backed runner as a fallback for the
-    /// reach two-step (declare → discard) when the remote follow-up call fails.
-    /// `None` if there is no riichi-legal discard from the current state.
-    pub fn reach_discard(&mut self) -> Option<String> {
-        let seat = self.seat;
-        match &mut self.backend {
-            Backend::Four { state, model } => rank_reach_discards(state, model, seat, 4)
-                .first()
-                .map(|(tile, _)| tid_to_mjai(*tile)),
-            Backend::Three { state, model } => rank_reach_discards_3p(state, model, seat)
-                .first()
-                .map(|(tile, _)| tid_to_mjai(*tile)),
-        }
     }
 }
 
@@ -404,45 +282,6 @@ fn build_candidates(
             Ok((build_bot_action(a, seat, last_discarder, drawn, reach)?, *p))
         })
         .collect()
-}
-
-/// Rank the discards the model would pick **right after declaring riichi**, best
-/// first. The reach is applied to a clone, so the live game state is untouched
-/// and one forward pass is all this costs — the engine equivalent of Akagi-NG's
-/// old LookaheadBot, which forked a bot and replayed the whole hand to get here.
-fn rank_reach_discards(state: &GameState, model: &Model, seat: u8, np: u8) -> Vec<(u8, f32)> {
-    let mut clone = state.clone();
-    clone.apply_mjai_event(MjaiEvent::Reach {
-        actor: seat as usize,
-    });
-    let (obs, legal) = obs_and_legal_4p(&mut clone, seat);
-    if legal.is_empty() {
-        return Vec::new();
-    }
-    match model.forward_logits(&obs) {
-        Ok(logits) => lookahead_from_ranked(rank_all_legal(&legal, &logits, np)),
-        Err(_) => Vec::new(),
-    }
-}
-
-fn rank_reach_discards_3p(state: &GameState3P, model: &Model, seat: u8) -> Vec<(u8, f32)> {
-    let mut clone = state.clone();
-    clone.apply_mjai_event(MjaiEvent::Reach {
-        actor: seat as usize,
-    });
-    let (obs, legal) = obs_and_legal_3p(&mut clone, seat);
-    if legal.is_empty() {
-        return Vec::new();
-    }
-    match model.forward_logits(&obs) {
-        Ok(logits) => lookahead_from_ranked(rank_all_legal(&legal, &logits, 3)),
-        Err(_) => Vec::new(),
-    }
-}
-
-/// Every legal action of the post-reach state, ranked by policy probability.
-fn rank_all_legal(legal: &[Action], logits: &[f32], num_players: u8) -> Vec<(Action, f32)> {
-    rank_by_logits(legal, logits, num_players, legal.len())
 }
 
 /// Keep the actual discards, best first: a riichi turn can also offer a pass or
@@ -517,14 +356,131 @@ fn build_bot_action(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use riichienv_core::replay::MjaiEvent;
-
-    fn ev(line: &str) -> MjaiEvent {
-        serde_json::from_str(line).expect("valid mjai event")
-    }
 
     fn act(kind: ActionType, tile: Option<u8>, consumed: Vec<u8>) -> Action {
         Action::new(kind, tile, consumed, Some(0))
+    }
+
+    fn table_with_hand(n: u8, oya: u8, hand: &str, events: &[&str]) -> Table {
+        let rule = GameRule {
+            allows_ron_on_ankan_for_kokushi_musou: true,
+            ..GameRule::default_tenhou()
+        };
+        let mut table = Table::new(n, rule);
+        let mut tehais = vec![vec!["?".to_owned(); 13]; n as usize];
+        tehais[0] = hand.split_whitespace().map(str::to_owned).collect();
+        table.apply(
+            MjaiEvent::StartKyoku {
+                bakaze: "E".into(),
+                kyoku: oya + 1,
+                honba: 0,
+                kyoutaku: 0,
+                oya,
+                scores: if n == 3 {
+                    vec![35000; 3]
+                } else {
+                    vec![25000; 4]
+                },
+                dora_marker: "2p".into(),
+                tehais,
+            },
+            0,
+        );
+        for line in events {
+            table.apply(parse_line(line, n).unwrap(), 0);
+        }
+        table
+    }
+
+    #[test]
+    fn discard_observation_separates_the_tile_from_the_discarder() {
+        for n in [3, 4] {
+            let mut table = table_with_hand(
+                n,
+                1,
+                "1p 2p 3p 4p 5p 6p 7p 8p 9p 1s 2s 9s 9s",
+                &[
+                    r#"{"type":"tsumo","actor":1,"pai":"?"}"#,
+                    r#"{"type":"dahai","actor":1,"pai":"9s","tsumogiri":true}"#,
+                ],
+            );
+            let input = table.observe(0);
+            assert_eq!(input.last_discarder, Some(1));
+            assert_eq!(
+                input.features.last_discard.map(tid_to_mjai).as_deref(),
+                Some("9s")
+            );
+            let legal: Vec<_> = input.legal.iter().map(|a| a.action_type).collect();
+            assert_eq!(legal.len(), 2);
+            assert!(legal.contains(&ActionType::Pon));
+            assert!(legal.contains(&ActionType::Pass));
+        }
+    }
+
+    #[test]
+    fn missed_wins_block_a_concealed_kan_ron() {
+        for n in [3, 4] {
+            let before_kan = table_with_hand(
+                n,
+                1,
+                "9m 9m 1p 9p 1s 9s E S W N P F C",
+                &[r#"{"type":"tsumo","actor":1,"pai":"?"}"#],
+            );
+            // All four copies of 1m are in the kan, so we cannot simulate a
+            // missed 1m discard. Exercise the two furiten flags in isolation.
+            for (temporary, riichi) in [(false, false), (true, false), (false, true)] {
+                let mut table = before_kan.clone();
+                match &mut table {
+                    Table::Four { state, .. } => {
+                        state.players[0].missed_agari_doujun = temporary;
+                        state.players[0].missed_agari_riichi = riichi;
+                    }
+                    Table::Three(state) => {
+                        state.players[0].missed_agari_doujun = temporary;
+                        state.players[0].missed_agari_riichi = riichi;
+                    }
+                }
+                table.apply(
+                    MjaiEvent::Ankan {
+                        actor: 1,
+                        consumed: vec!["1m".into(); 4],
+                    },
+                    0,
+                );
+                let input = table.observe(0);
+                let tiles = &input.features.seats[1].meld_tiles;
+                assert_eq!(tiles.len(), 4);
+                assert!(tiles.iter().all(|&tile| tid_to_mjai(tile) == "1m"));
+                assert_eq!(input.legal.is_empty(), temporary || riichi);
+            }
+        }
+    }
+
+    #[test]
+    fn north_extraction_updates_the_observed_tile_and_kita_count() {
+        for draw in [
+            r#"{"type":"tsumo","actor":1,"pai":"?"}"#,
+            r#"{"type":"tsumo","actor":1,"pai":"N"}"#,
+        ] {
+            let mut table = table_with_hand(
+                3,
+                0,
+                "1p 1p 1p 2p 2p 2p 3p 3p 3p 4s 4s 4s N",
+                &[
+                    r#"{"type":"tsumo","actor":0,"pai":"C"}"#,
+                    r#"{"type":"dahai","actor":0,"pai":"C","tsumogiri":true}"#,
+                    draw,
+                    r#"{"type":"kita","actor":1,"pai":"N"}"#,
+                ],
+            );
+            let input = table.observe(0);
+            assert_eq!(input.last_discarder, Some(1));
+            assert_eq!(
+                input.features.last_discard.map(tid_to_mjai).as_deref(),
+                Some("N")
+            );
+            assert_eq!(input.features.seats[1].kita_count, 1);
+        }
     }
 
     // ---------- `build_bot_action` field mapping (pure) ----------
@@ -685,59 +641,6 @@ mod tests {
         );
     }
 
-    // ---------- end-to-end: the seat/tile confusion `decide()` used to have ----------
-
-    /// Regression: `GameState::last_discard` is `(discarder_pid, tile)`, but
-    /// `decide()` destructured it as `(_, pid)` and handed the **tile id** to
-    /// `build_bot_action` as the discarder's seat. Every pon/chi/kan/ron reply
-    /// then carried a `target` of 0..=135 instead of a seat number, which lands
-    /// straight on Akagi's mjai bus.
-    #[test]
-    fn claim_target_is_a_seat_not_a_tile_id() {
-        // Our seat holds two 9s (tile ids 104..107), so seat 1's 9s discard opens
-        // a pon window. 9s is tile34 26 — a tile id far outside the seat range,
-        // so a regressed `target` can never coincide with the right answer.
-        let ours = r#"["9s","9s","1m","2m","3m","4m","5m","6m","7m","8m","9m","1p","2p"]"#;
-        let other = r#"["1m","2m","3m","4m","5m","6m","7m","8m","9m","1p","2p","3p","4p"]"#;
-        let mut eng = crate::defaults::engine(4, 0).expect("bundled 4p weights");
-        eng.feed(ev(r#"{"type":"start_game","names":["a","b","c","d"]}"#));
-        eng.feed(ev(&format!(
-            r#"{{"type":"start_kyoku","bakaze":"E","dora_marker":"2m","kyoku":1,"honba":0,
-                 "kyotaku":0,"oya":0,"scores":[25000,25000,25000,25000],
-                 "tehais":[{ours},{other},{other},{other}]}}"#
-        )));
-        eng.feed(ev(r#"{"type":"tsumo","actor":1,"pai":"9s"}"#));
-        eng.feed(ev(
-            r#"{"type":"dahai","actor":1,"pai":"9s","tsumogiri":true}"#,
-        ));
-
-        let d = eng
-            .decide()
-            .expect("forward pass")
-            .expect("a pon window is a decision point");
-
-        let mut saw_pon = false;
-        for (a, _) in &d.candidates {
-            let (action, target) = match a {
-                BotAction::Pon { target, .. } => ("pon", *target),
-                BotAction::Chi { target, .. } => ("chi", *target),
-                BotAction::Daiminkan { target, .. } => ("daiminkan", *target),
-                BotAction::Hora { target } => ("hora", *target),
-                _ => continue,
-            };
-            assert_eq!(
-                target, 1,
-                "{action} target must be the discarder's seat, got {target}"
-            );
-            saw_pon |= action == "pon";
-        }
-        assert!(
-            saw_pon,
-            "fixture invalid: no pon offered on the 9s discard ({:?})",
-            d.candidates.iter().map(|(a, _)| a).collect::<Vec<_>>()
-        );
-    }
-
     /// Regression: `feed_line` must apply the pre-parse `nukidora`→`kita` rename.
     /// Parsed straight through serde, a Tenhou sanma nukidora becomes
     /// `MjaiEvent::Other` and is dropped — the engine's kita counts would drift
@@ -783,20 +686,17 @@ mod tests {
         );
     }
 
-    /// A sanma engine must survive a Tenhou-style 4-seat `start_kyoku` (the
-    /// extractor sanitizes these; `feed` used to pass them straight through to a
-    /// 3-seat state, which indexes out of bounds).
     #[test]
     fn feed_sanitizes_four_seat_sanma_start_kyoku() {
         let h = r#"["1m","9m","1p","2p","3p","4p","5p","6p","7p","8p","9p","1s","2s"]"#;
         let mut eng = crate::defaults::engine(3, 0).expect("bundled 3p weights");
-        eng.feed(ev(r#"{"type":"start_game","names":["a","b","c","d"]}"#));
-        eng.feed(ev(&format!(
+        assert!(eng.feed_line(r#"{"type":"start_game","names":["a","b","c","d"]}"#));
+        assert!(eng.feed_line(&format!(
             r#"{{"type":"start_kyoku","bakaze":"E","dora_marker":"1s","kyoku":1,"honba":0,
                  "kyotaku":0,"oya":0,"scores":[35000,35000,35000,0],
                  "tehais":[{h},{h},{h},{h}]}}"#
         )));
-        eng.feed(ev(r#"{"type":"tsumo","actor":0,"pai":"9p"}"#));
+        assert!(eng.feed_line(r#"{"type":"tsumo","actor":0,"pai":"9p"}"#));
         let d = eng.decide().expect("forward pass");
         assert!(d.is_some(), "our own draw is a decision point");
     }
@@ -809,27 +709,25 @@ mod tests {
         let hand = r#"["1m","2m","3m","4m","5m","6m","1p","2p","3p","4s","5s","6s","E"]"#;
         let hidden = r#"["?","?","?","?","?","?","?","?","?","?","?","?","?"]"#;
         for accepted in [false, true] {
-            eng.feed(ev(r#"{"type":"start_game","names":["a","b","c","d"]}"#));
-            eng.feed(ev(&format!(
+            assert!(eng.feed_line(r#"{"type":"start_game","names":["a","b","c","d"]}"#));
+            assert!(eng.feed_line(&format!(
                 r#"{{"type":"start_kyoku","bakaze":"E","dora_marker":"2m","kyoku":1,"honba":0,
                 "kyotaku":0,"oya":0,"scores":[25000,25000,25000,25000],
                 "tehais":[{hand},{hidden},{hidden},{hidden}]}}"#
             )));
-            eng.feed(ev(r#"{"type":"tsumo","actor":0,"pai":"9p"}"#));
-            eng.feed(ev(r#"{"type":"reach","actor":0}"#));
-            eng.feed(ev(
-                r#"{"type":"dahai","actor":0,"pai":"9p","tsumogiri":true}"#,
-            ));
+            assert!(eng.feed_line(r#"{"type":"tsumo","actor":0,"pai":"9p"}"#));
+            assert!(eng.feed_line(r#"{"type":"reach","actor":0}"#));
+            assert!(eng.feed_line(r#"{"type":"dahai","actor":0,"pai":"9p","tsumogiri":true}"#));
             if accepted {
-                eng.feed(ev(r#"{"type":"reach_accepted","actor":0}"#));
+                assert!(eng.feed_line(r#"{"type":"reach_accepted","actor":0}"#));
             }
-            eng.feed(ev(r#"{"type":"hora","actor":1,"target":0,"pai":"9p"}"#));
-            eng.feed(ev(r#"{"type":"tsumo","actor":0,"pai":"9s"}"#));
+            assert!(eng.feed_line(r#"{"type":"hora","actor":1,"target":0,"pai":"9p"}"#));
+            assert!(eng.feed_line(r#"{"type":"tsumo","actor":0,"pai":"9s"}"#));
             let decision = eng.decide().unwrap().expect("discard decision");
             assert_eq!(decision.forced, accepted);
             if accepted {
                 assert!(
-                    matches!(decision.action, BotAction::Dahai { ref pai, tsumogiri: true } if pai == "9s")
+                    matches!(decision.candidates[0].0, BotAction::Dahai { ref pai, tsumogiri: true } if pai == "9s")
                 );
             } else {
                 assert!(decision.candidates.iter().any(|(a, _)| matches!(
@@ -852,17 +750,19 @@ mod tests {
     fn a_mid_hand_win_keeps_the_engine_in_the_round() {
         let h = r#"["1m","1m","2m","3m","4m","5p","6p","7p","8p","9p","1s","2s","3s"]"#;
         let mut eng = crate::defaults::engine(4, 0).expect("bundled 4p weights");
-        eng.feed(ev(r#"{"type":"start_game","names":["a","b","c","d"]}"#));
-        eng.feed(ev(&format!(
+        assert!(eng.feed_line(r#"{"type":"start_game","names":["a","b","c","d"]}"#));
+        assert!(eng.feed_line(&format!(
             r#"{{"type":"start_kyoku","bakaze":"E","dora_marker":"1s","kyoku":1,"honba":0,
                  "kyotaku":0,"oya":0,"scores":[25000,25000,25000,25000],
                  "tehais":[{h},{h},{h},{h}]}}"#
         )));
         // Seat 1 draws its winning tile and wins; two seats are still playing.
-        eng.feed(ev(r#"{"type":"tsumo","actor":1,"pai":"9s"}"#));
-        eng.feed(ev(r#"{"type":"hora","actor":1,"target":1,"pai":"9s",
-                "scores":[25000,27000,24000,24000],"deltas":[0,2000,-1000,-1000]}"#));
-        eng.feed(ev(r#"{"type":"tsumo","actor":0,"pai":"4s"}"#));
+        assert!(eng.feed_line(r#"{"type":"tsumo","actor":1,"pai":"9s"}"#));
+        assert!(eng.feed_line(
+            r#"{"type":"hora","actor":1,"target":1,"pai":"9s",
+                "scores":[25000,27000,24000,24000],"deltas":[0,2000,-1000,-1000]}"#
+        ));
+        assert!(eng.feed_line(r#"{"type":"tsumo","actor":0,"pai":"4s"}"#));
 
         assert!(
             eng.decide().expect("forward pass").is_some(),
@@ -876,17 +776,19 @@ mod tests {
     fn a_win_that_ends_the_hand_stays_over() {
         let h = r#"["1m","1m","2m","3m","4m","5p","6p","7p","8p","9p","1s","2s","3s"]"#;
         let mut eng = crate::defaults::engine(4, 0).expect("bundled 4p weights");
-        eng.feed(ev(r#"{"type":"start_game","names":["a","b","c","d"]}"#));
-        eng.feed(ev(&format!(
+        assert!(eng.feed_line(r#"{"type":"start_game","names":["a","b","c","d"]}"#));
+        assert!(eng.feed_line(&format!(
             r#"{{"type":"start_kyoku","bakaze":"E","dora_marker":"1s","kyoku":1,"honba":0,
                  "kyotaku":0,"oya":0,"scores":[25000,25000,25000,25000],
                  "tehais":[{h},{h},{h},{h}]}}"#
         )));
-        eng.feed(ev(r#"{"type":"tsumo","actor":1,"pai":"9s"}"#));
-        eng.feed(ev(r#"{"type":"hora","actor":1,"target":1,"pai":"9s",
-                "scores":[25000,27000,24000,24000],"deltas":[0,2000,-1000,-1000]}"#));
-        eng.feed(ev(r#"{"type":"end_kyoku"}"#));
-        eng.feed(ev(r#"{"type":"tsumo","actor":0,"pai":"4s"}"#));
+        assert!(eng.feed_line(r#"{"type":"tsumo","actor":1,"pai":"9s"}"#));
+        assert!(eng.feed_line(
+            r#"{"type":"hora","actor":1,"target":1,"pai":"9s",
+                "scores":[25000,27000,24000,24000],"deltas":[0,2000,-1000,-1000]}"#
+        ));
+        assert!(eng.feed_line(r#"{"type":"end_kyoku"}"#));
+        assert!(eng.feed_line(r#"{"type":"tsumo","actor":0,"pai":"4s"}"#));
 
         assert!(
             eng.decide().expect("forward pass").is_none(),
@@ -929,13 +831,13 @@ mod tests {
         let ours = r#"["1m","2m","3m","4m","5m","6m","7m","8m","9m","2p","3p","4p","6p"]"#;
         let other = r#"["1m","2m","3m","4m","5m","6m","7m","8m","9m","1p","2p","3p","4p"]"#;
         let mut eng = crate::defaults::engine(4, 0).expect("bundled 4p weights");
-        eng.feed(ev(r#"{"type":"start_game","names":["a","b","c","d"]}"#));
-        eng.feed(ev(&format!(
+        assert!(eng.feed_line(r#"{"type":"start_game","names":["a","b","c","d"]}"#));
+        assert!(eng.feed_line(&format!(
             r#"{{"type":"start_kyoku","bakaze":"E","dora_marker":"2m","kyoku":1,"honba":0,
                  "kyotaku":0,"oya":1,"scores":[25000,25000,25000,25000],
                  "tehais":[{ours},{other},{other},{other}]}}"#
         )));
-        eng.feed(ev(r#"{"type":"tsumo","actor":0,"pai":"9p"}"#));
+        assert!(eng.feed_line(r#"{"type":"tsumo","actor":0,"pai":"9p"}"#));
 
         let first = eng
             .decide()
@@ -984,53 +886,11 @@ mod tests {
         // A top-ranked reach names the discard the lookahead ranked first.
         if let Some((BotAction::Reach { pai }, _)) = first.candidates.first() {
             assert_eq!(*pai, first.riichi_lookahead[0].pai);
-            assert_eq!(eng.reach_discard().as_deref(), Some(pai.as_str()));
         }
 
         // `decide()` is read-only: simulating the reach on a clone must not have
         // applied it to the live state.
         let second = eng.decide().expect("forward pass").expect("still our turn");
-        assert_eq!(second.action, first.action);
-        assert_eq!(
-            second
-                .riichi_lookahead
-                .iter()
-                .map(|c| c.pai.clone())
-                .collect::<Vec<_>>(),
-            first
-                .riichi_lookahead
-                .iter()
-                .map(|c| c.pai.clone())
-                .collect::<Vec<_>>(),
-        );
-    }
-
-    /// The lookahead costs a forward pass, so it must stay empty whenever riichi
-    /// is not offered — e.g. on an opponent's discard we can only call or pass.
-    #[test]
-    fn no_lookahead_without_a_reach_candidate() {
-        let ours = r#"["9s","9s","1m","2m","3m","4m","5m","6m","7m","8m","9m","1p","2p"]"#;
-        let other = r#"["1m","2m","3m","4m","5m","6m","7m","8m","9m","1p","2p","3p","4p"]"#;
-        let mut eng = crate::defaults::engine(4, 0).expect("bundled 4p weights");
-        eng.feed(ev(r#"{"type":"start_game","names":["a","b","c","d"]}"#));
-        eng.feed(ev(&format!(
-            r#"{{"type":"start_kyoku","bakaze":"E","dora_marker":"2m","kyoku":1,"honba":0,
-                 "kyotaku":0,"oya":0,"scores":[25000,25000,25000,25000],
-                 "tehais":[{ours},{other},{other},{other}]}}"#
-        )));
-        eng.feed(ev(r#"{"type":"tsumo","actor":1,"pai":"9s"}"#));
-        eng.feed(ev(
-            r#"{"type":"dahai","actor":1,"pai":"9s","tsumogiri":true}"#,
-        ));
-
-        let d = eng
-            .decide()
-            .expect("forward pass")
-            .expect("a pon window is a decision point");
-        assert!(
-            d.riichi_lookahead.is_empty(),
-            "no reach on offer, yet the lookahead was computed: {:?}",
-            d.riichi_lookahead
-        );
+        assert_eq!(second, first);
     }
 }

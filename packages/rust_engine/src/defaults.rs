@@ -26,5 +26,5 @@ pub fn engine(num_players: u8, seat: u8) -> Result<Engine> {
     let path = model_path(num_players);
     let bytes = std::fs::read(&path)
         .with_context(|| format!("bundled weights missing at {}", path.display()))?;
-    Engine::new(bytes, num_players, seat)
+    Engine::new(bytes, num_players, seat, true)
 }

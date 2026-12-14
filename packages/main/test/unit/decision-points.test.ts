@@ -16,9 +16,7 @@ import { messagesOn, resetSentMessages } from '../electron-stub.js';
 const SEAT = 1;
 
 const PASS: EngineDecision = {
-  action: { type: 'pass' },
   candidates: [[{ type: 'pass' }, 1]],
-  logits: [],
   forced: false,
 };
 
@@ -107,13 +105,11 @@ describe('the points the engine is asked at', () => {
 
   it('shows the concealed kan tile for a kokushi ron and respects the room setting', async () => {
     vi.mocked(ModelRunner.prototype.decide).mockReturnValue({
-      action: { type: 'hora', target: 2 },
       forced: false,
       candidates: [
         [{ type: 'hora', target: 2 }, 0.99],
         [{ type: 'pass' }, 0.01],
       ],
-      logits: [],
     });
     const kan = { type: 'ankan', actor: 2, consumed: ['1m', '1m', '1m', '1m'] } satisfies MJAIEvent;
     expect(await reactsTo(engine, kan)).toBe(true);

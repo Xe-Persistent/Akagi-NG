@@ -30,26 +30,17 @@ export interface RiichiLookaheadCandidate {
   prob: number;
 }
 
-/**
- * The engine's decision, in its wire shape.
- *
- * Two fields look alike and are not: `riichi_lookahead` describes the decision
- * (what the hand becomes if we declare) and covers every reach in `candidates`;
- * a `reach` entry's `pai` is the payload the chosen move is played with, so it
- * only exists on `candidates[0]`.
- */
-export interface EngineDecision {
-  action: EngineAction;
+export interface RankedDecision {
   /** The online service can name a move without ranking it. */
   candidates: [CandidateAction, number | null][];
-  logits: number[];
-  /** True when the legal set held a single action, i.e. the decision is forced. */
-  forced: boolean;
   /** Filled whenever riichi is offered, regardless of where it ranks. */
   riichi_lookahead?: RiichiLookaheadCandidate[];
 }
 
-export type RankedDecision = Pick<EngineDecision, 'candidates' | 'riichi_lookahead'>;
+export interface EngineDecision extends RankedDecision {
+  /** Skip cloud inference when only one action is legal. */
+  forced: boolean;
+}
 
 interface DecisionContext {
   /** Our seat, used to tell a tsumo from a ron. */

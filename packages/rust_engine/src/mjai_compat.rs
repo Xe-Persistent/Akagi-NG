@@ -1,10 +1,6 @@
 //! Compatibility fixes applied to incoming mjai events before they reach a
 //! riichienv-core game state.
 //!
-//! Shared by the offline extractor ([`crate::replay`]) and the live engine
-//! ([`crate::engine`]), so a log that replays cleanly can also be fed to the
-//! engine without panicking.
-//!
 //! There are two fixups, and they run at different stages:
 //!
 //! - The nukidora rename happens on the parsed JSON **value**, before it becomes
@@ -26,22 +22,9 @@ use riichienv_core::replay::MjaiEvent;
 /// `serde_json` directly loses sanma nukidora and can panic a `GameState3P` on a
 /// 4-seat `start_kyoku` (see [`sanitize_3p`]).
 pub fn parse_line(line: &str, num_players: u8) -> Option<MjaiEvent> {
-    let line = line.trim();
-    if line.is_empty() {
-        return None;
-    }
-    // Tenhou sanma logs spell nukidora `nukidora`; riichienv's `MjaiEvent` only
-    // knows `kita`. The rename is decided on the parsed value rather than on the
-    // raw text: JSON allows any whitespace around `:`, and a missed rename is
-    // not an error — the event folds into `MjaiEvent::Other` and evaporates,
-    // which is indistinguishable from a blank line to every caller. Scoping it
-    // to the `type` field also leaves a player named "nukidora" alone. Harmless
-    // on 4p logs, which contain no nukidora at all.
     let mut value: serde_json::Value = serde_json::from_str(line).ok()?;
-    if let Some(obj) = value.as_object_mut()
-        && obj.get("type").and_then(serde_json::Value::as_str) == Some("nukidora")
-    {
-        obj.insert("type".to_owned(), "kita".into());
+    if value["type"] == "nukidora" {
+        value["type"] = "kita".into();
     }
     let mut ev: MjaiEvent = serde_json::from_value(value).ok()?;
     if matches!(ev, MjaiEvent::Other) {
@@ -59,7 +42,7 @@ pub fn parse_line(line: &str, num_players: u8) -> Option<MjaiEvent> {
 ///
 /// A no-op for 4-player events, and for 3-element arrays that are already the
 /// right shape — so it is safe to run over every event of a sanma stream.
-pub fn sanitize_3p(ev: &mut MjaiEvent) {
+fn sanitize_3p(ev: &mut MjaiEvent) {
     match ev {
         MjaiEvent::StartKyoku { scores, tehais, .. } => {
             scores.truncate(3);

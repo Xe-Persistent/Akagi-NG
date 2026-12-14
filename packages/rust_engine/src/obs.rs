@@ -1,11 +1,5 @@
 //! Our own observation (feature) encoding.
 //!
-//! We deliberately do **not** use riichienv-core's `Observation::encode()`
-//! (that tensor method is `python`-feature-gated and unavailable in a pure-Rust
-//! build). Instead we design a compact, self-relative feature plane and encode
-//! it from an [`EncInput`] that is built the same way for both training-data
-//! extraction and live inference — so the model always sees identical inputs.
-//!
 //! ## Layout
 //!
 //! Output is a **channel-major** `f32` buffer of shape `[C, T]` flattened as
@@ -248,7 +242,6 @@ impl EncInput {
         ch += n.saturating_sub(self.seats.len());
 
         // --- per-player score (broadcast, normalized, non-negative) ---
-        // Kept in [0, 4] so the extractor can store obs as u8 without a sign.
         for seat in &self.seats {
             let v = (seat.score as f32 / 50_000.0).clamp(0.0, 4.0);
             broadcast!(ch, v);

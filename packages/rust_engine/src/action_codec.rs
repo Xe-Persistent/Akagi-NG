@@ -1,5 +1,3 @@
-//! Action indexing shared by extraction, training, and inference.
-//!
 //! We reuse riichienv-core's canonical action encoding so our labels line up
 //! with its legal-action enumeration:
 //! - 4-player: 82 ids (`Action::encode`) — 0..=33 discard tile34, 37 riichi,
@@ -24,29 +22,13 @@ pub fn action_space(num_players: u8) -> usize {
     }
 }
 
-/// Action id of `Pass` for the given player count (81 for 4p, 58 for 3p).
-pub fn pass_index(num_players: u8) -> usize {
-    if num_players == 3 { 58 } else { 81 }
-}
-
 /// Index of an action in the mode-appropriate action space, or `None` if the
 /// action is invalid for that mode (e.g. chi in sanma).
-pub fn action_index(action: &Action, num_players: u8) -> Option<usize> {
+fn action_index(action: &Action, num_players: u8) -> Option<usize> {
     ActionEncoder::from_num_players(num_players)
         .encode(action)
         .ok()
         .map(|i| i as usize)
-}
-
-/// Build a legal-action mask (`1` = legal) of length [`action_space`].
-pub fn legal_mask(legal: &[Action], num_players: u8) -> Vec<u8> {
-    let mut mask = vec![0u8; action_space(num_players)];
-    for a in legal {
-        if let Some(idx) = action_index(a, num_players) {
-            mask[idx] = 1;
-        }
-    }
-    mask
 }
 
 /// Whether this action throws a **red five** away. `Action::encode` maps a
@@ -61,21 +43,13 @@ fn discards_aka(a: &Action) -> bool {
     a.action_type == ActionType::Discard && a.tile.is_some_and(is_aka)
 }
 
-/// Legal actions ranked by logit, highest first, **one entry per action id**.
-///
-/// riichienv enumerates one `Action` per physical tile copy, so several legal
-/// actions can share an id (and thus a logit): the red five and its plain twins,
-/// or the two ways to pon a tile you hold three of. We collapse them to a single
-/// representative — never the red-five discard when a plain copy is available
-/// (see [`discards_aka`]) — so:
-/// - the chosen move never spends a red five it didn't have to, and
-/// - the softmax has one term per *move*, not per physical tile, which is what
-///   the HUD's top-N card and the remote API's candidate distribution mean.
-///
-/// `prob` is the softmax over the deduplicated legal set. Ties break on action
-/// id (ascending), which is deterministic and keeps [`pick_by_logits`] in
-/// agreement with `rank_by_logits(..)[0]`.
-fn rank_all(legal: &[Action], logits: &[f32], num_players: u8) -> Vec<(Action, f32)> {
+/// Each action ID contributes once to the softmax. Lower IDs win ties.
+pub fn rank_by_logits(
+    legal: &[Action],
+    logits: &[f32],
+    num_players: u8,
+    top_n: usize,
+) -> Vec<(Action, f32)> {
     // BTreeMap: iteration is by action id, making the tie order deterministic.
     let mut by_id: BTreeMap<usize, &Action> = BTreeMap::new();
     for a in legal {
@@ -119,6 +93,7 @@ fn rank_all(legal: &[Action], logits: &[f32], num_players: u8) -> Vec<(Action, f
     });
     order
         .into_iter()
+        .take(top_n)
         .map(|i| {
             let prob = if sum > 0.0 { exps[i] / sum } else { 0.0 };
             (scored[i].0.clone(), prob)
@@ -126,38 +101,24 @@ fn rank_all(legal: &[Action], logits: &[f32], num_players: u8) -> Vec<(Action, f
         .collect()
 }
 
-/// Choose the legal action whose logit is highest.
-///
-/// `logits` must be indexed by the mode's action space. Illegal indices are
-/// never considered, so the returned action is always legal. Returns `None`
-/// only if `legal` is empty. Equivalent to `rank_by_logits(..)[0]`, red-five
-/// preference included.
-pub fn pick_by_logits(legal: &[Action], logits: &[f32], num_players: u8) -> Option<Action> {
-    rank_all(legal, logits, num_players)
-        .into_iter()
-        .next()
-        .map(|(a, _)| a)
-}
-
-/// Rank legal actions by logit (highest first) and return the top `top_n` as
-/// `(action, prob)` pairs, where `prob` is the softmax of the logits taken
-/// **over the legal actions only** (same normalization the remote API uses for
-/// its candidate distribution). The first element matches [`pick_by_logits`].
-pub fn rank_by_logits(
-    legal: &[Action],
-    logits: &[f32],
-    num_players: u8,
-    top_n: usize,
-) -> Vec<(Action, f32)> {
-    let mut ranked = rank_all(legal, logits, num_players);
-    ranked.truncate(top_n);
-    ranked
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use riichienv_core::action::{Action, ActionType};
+
+    #[test]
+    fn observation_and_discard_indices_match_for_every_tile() {
+        for n in [3, 4] {
+            for tid in 0..136 {
+                let discard = Action::new(ActionType::Discard, Some(tid), vec![], Some(0));
+                assert_eq!(
+                    crate::tiles::tile_index(tid, n),
+                    action_index(&discard, n),
+                    "{n}p tile {tid}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn discard_index_is_tile34_4p() {
@@ -196,26 +157,6 @@ mod tests {
     }
 
     #[test]
-    fn mask_and_pick() {
-        let legal = vec![
-            Action::new(ActionType::Discard, Some(0), vec![], Some(0)), // idx 0
-            Action::new(ActionType::Pon, Some(4), vec![5, 6], Some(0)), // idx 41
-            Action::new(ActionType::Pass, None, vec![], Some(0)),       // idx 81
-        ];
-        let mask = legal_mask(&legal, 4);
-        assert_eq!(mask.len(), 82);
-        assert_eq!(mask[0], 1);
-        assert_eq!(mask[41], 1);
-        assert_eq!(mask[81], 1);
-        assert_eq!(mask[1], 0);
-
-        let mut logits = vec![0.0f32; 82];
-        logits[41] = 5.0; // prefer pon
-        let picked = pick_by_logits(&legal, &logits, 4).unwrap();
-        assert_eq!(picked.action_type, ActionType::Pon);
-    }
-
-    #[test]
     fn rank_orders_by_logit_and_normalizes_over_legal() {
         let legal = vec![
             Action::new(ActionType::Discard, Some(0), vec![], Some(0)), // idx 0
@@ -224,6 +165,7 @@ mod tests {
         ];
         let mut logits = vec![0.0f32; 82];
         logits[0] = 1.0;
+        logits[1] = 100.0;
         logits[41] = 3.0; // highest → ranked first
         logits[81] = 2.0;
 
@@ -236,9 +178,6 @@ mod tests {
         assert!(ranked[0].1 > ranked[1].1 && ranked[1].1 > ranked[2].1);
         let sum: f32 = ranked.iter().map(|(_, p)| p).sum();
         assert!((sum - 1.0).abs() < 1e-5, "probs should sum to 1, got {sum}");
-        // The top of the ranking matches pick_by_logits.
-        let picked = pick_by_logits(&legal, &logits, 4).unwrap();
-        assert_eq!(picked.action_type, ranked[0].0.action_type);
     }
 
     #[test]
@@ -269,13 +208,17 @@ mod tests {
 
         // Red copy listed first, exactly as the sorted hand yields it.
         let legal = vec![aka.clone(), plain.clone(), other.clone()];
-        let picked = pick_by_logits(&legal, &logits, 4).unwrap();
-        assert_eq!(picked.tile, Some(17), "must discard the plain 5m, not 5mr");
+        let ranked = rank_by_logits(&legal, &logits, 4, 1);
+        assert_eq!(
+            ranked[0].0.tile,
+            Some(17),
+            "must discard the plain 5m, not 5mr"
+        );
 
         // Order-independent: the plain copy wins whichever way they're listed.
         let legal = vec![plain, aka, other];
-        let picked = pick_by_logits(&legal, &logits, 4).unwrap();
-        assert_eq!(picked.tile, Some(17));
+        let ranked = rank_by_logits(&legal, &logits, 4, 1);
+        assert_eq!(ranked[0].0.tile, Some(17));
     }
 
     /// When the red five is the *only* copy of that tile in hand, it is still a
@@ -288,8 +231,8 @@ mod tests {
         ];
         let mut logits = vec![0.0f32; 82];
         logits[4] = 5.0;
-        let picked = pick_by_logits(&legal, &logits, 4).unwrap();
-        assert_eq!(picked.tile, Some(16));
+        let ranked = rank_by_logits(&legal, &logits, 4, 1);
+        assert_eq!(ranked[0].0.tile, Some(16));
     }
 
     /// Regression: physical tile copies used to each get their own candidate row
@@ -321,20 +264,15 @@ mod tests {
         assert!((sum - 1.0).abs() < 1e-5, "probs sum to 1, got {sum}");
     }
 
-    /// `pick_by_logits` and `rank_by_logits(..)[0]` must never disagree — the
-    /// engine uses the first for the reach-discard prediction and the second for
-    /// the played move.
     #[test]
-    fn pick_agrees_with_rank_head_on_ties() {
+    fn ties_follow_action_id_order() {
         let legal = vec![
             Action::new(ActionType::Pass, None, vec![], Some(0)), // id 81
             Action::new(ActionType::Pon, Some(4), vec![5, 6], Some(0)), // id 41
         ];
         let logits = vec![0.0f32; 82]; // everything tied
-        let picked = pick_by_logits(&legal, &logits, 4).unwrap();
         let ranked = rank_by_logits(&legal, &logits, 4, 2);
-        assert_eq!(picked.action_type, ranked[0].0.action_type);
         // Lowest action id wins a tie: pon (41) before pass (81).
-        assert_eq!(picked.action_type, ActionType::Pon);
+        assert_eq!(ranked[0].0.action_type, ActionType::Pon);
     }
 }

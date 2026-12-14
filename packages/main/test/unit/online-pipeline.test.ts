@@ -52,12 +52,10 @@ function stubbedEngine(options: StubOptions = {}): EngineService {
   });
   vi.spyOn(ModelRunner.prototype, 'decide').mockReturnValue(
     options.decision ?? {
-      action: { type: 'dahai', pai: '1m' },
       candidates: [
         [{ type: 'dahai', pai: '1m' }, 0.9],
         [{ type: 'dahai', pai: '9p' }, 0.1],
       ],
-      logits: [],
       forced: options.forced ?? false,
     },
   );
@@ -450,12 +448,10 @@ describe('the online decision inside the engine', () => {
 
     const engine = stubbedEngine({
       decision: {
-        action: { type: 'reach', pai: '1m' },
         candidates: [
           [{ type: 'reach', pai: '1m' }, 0.9],
           [{ type: 'dahai', pai: '9p' }, 0.1],
         ],
-        logits: [],
         forced: false,
         // A local ranking that must not leak into the online card.
         riichi_lookahead: [

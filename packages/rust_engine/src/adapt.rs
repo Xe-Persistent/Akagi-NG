@@ -1,18 +1,4 @@
 //! Adapters that turn a riichienv-core observation into our [`EncInput`].
-//!
-//! Used identically by the extractor and by live inference, which is what
-//! guarantees train/inference feature parity.
-//!
-//! ## `last_discard` is read from the state, not the observation
-//!
-//! `GameState::last_discard` (and its sanma twin) is a `(discarder_pid, tile)`
-//! pair, but riichienv-core 0.4.8's `get_observation` destructures it as
-//! `(tile, _pid)` — so `Observation::last_discard` actually carries the
-//! *discarder's seat*, not the tile. Feeding that into the encoder collapses the
-//! "last discard" plane onto tile34 0 (seats 0..3 are tile ids 0..3, all `1m`)
-//! and the model never sees which tile it is being asked to call. We therefore
-//! read the tile straight off the owning state and pass it in explicitly, the
-//! same way `turn_count` and the sanma kita counts are already handled.
 
 use riichienv_core::action::Action;
 use riichienv_core::observation::Observation;
@@ -22,40 +8,36 @@ use riichienv_core::state_3p::GameState3P;
 
 use crate::obs::{EncInput, SeatFeat};
 
-/// Snapshot `(encoded obs, legal actions)` for `seat` from a 4-player engine.
-/// Shared by the extractor and live inference so features always match.
-pub fn obs_and_legal_4p(state: &mut GameState, seat: u8) -> (Vec<f32>, Vec<Action>) {
-    let turn = state.turn_count;
-    // `(discarder_pid, tile)` — see the module docs on why this can't come from
-    // `Observation::last_discard`.
-    let last_discard = state.last_discard.map(|(_pid, tile)| tile);
-    let obs = state.get_observation(seat);
-    let legal = obs.legal_actions_method();
-    (enc_input_4p(&obs, turn, last_discard).encode(), legal)
+pub struct DecisionInput {
+    pub features: EncInput,
+    pub legal: Vec<Action>,
+    pub last_discarder: Option<u8>,
 }
 
-/// Snapshot `(encoded obs, legal actions)` for `seat` from a 3-player engine.
-/// The `Action3P` legal set is unwrapped to plain `Action`s (their inner value).
-pub fn obs_and_legal_3p(state: &mut GameState3P, seat: u8) -> (Vec<f32>, Vec<Action>) {
-    let turn = state.turn_count;
-    let kita: [u8; 3] = std::array::from_fn(|i| state.players[i].kita_tiles.len() as u8);
-    let last_discard = state.last_discard.map(|(_pid, tile)| tile);
+pub fn observe_4p(state: &mut GameState, seat: u8) -> DecisionInput {
     let obs = state.get_observation(seat);
-    let legal: Vec<Action> = obs
-        .legal_actions_method()
-        .into_iter()
-        .map(|a| a.0)
-        .collect();
-    (enc_input_3p(&obs, turn, kita, last_discard).encode(), legal)
+    DecisionInput {
+        features: enc_input_4p(&obs, state.turn_count),
+        legal: obs.legal_actions_method(),
+        last_discarder: state.last_discard.map(|(pid, _)| pid),
+    }
 }
 
-/// Build an [`EncInput`] from a 4-player observation.
-///
-/// `turn_count` and `last_discard` are read from the owning `GameState` (the
-/// former is absent from the observation, the latter is mislabeled there — see
-/// the module docs). Seats are placed in relative order (index 0 = deciding
-/// player).
-pub fn enc_input_4p(obs: &Observation, turn_count: u32, last_discard: Option<u8>) -> EncInput {
+pub fn observe_3p(state: &mut GameState3P, seat: u8) -> DecisionInput {
+    let kita = std::array::from_fn(|i| state.players[i].kita_tiles.len() as u8);
+    let obs = state.get_observation(seat);
+    DecisionInput {
+        features: enc_input_3p(&obs, state.turn_count, kita),
+        legal: obs
+            .legal_actions_method()
+            .into_iter()
+            .map(|a| a.0)
+            .collect(),
+        last_discarder: state.last_discard.map(|(pid, _)| pid),
+    }
+}
+
+fn enc_input_4p(obs: &Observation, turn_count: u32) -> EncInput {
     let pid = obs.player_id as usize;
     let oya = obs.oya as usize;
 
@@ -84,7 +66,7 @@ pub fn enc_input_4p(obs: &Observation, turn_count: u32, last_discard: Option<u8>
         is_tenpai: obs.is_tenpai,
         dora_indicators: obs.dora_indicators.iter().map(|&t| t as u8).collect(),
         seats,
-        last_discard,
+        last_discard: obs.last_discard.map(|tile| tile as u8),
         round_wind: obs.round_wind,
         seat_wind: ((pid + 4 - oya) % 4) as u8,
         honba: obs.honba,
@@ -96,17 +78,7 @@ pub fn enc_input_4p(obs: &Observation, turn_count: u32, last_discard: Option<u8>
     }
 }
 
-/// Build an [`EncInput`] from a 3-player (sanma) observation.
-///
-/// `kita_counts` holds each seat's nukidora (kita) count in **absolute** seat
-/// order; it is not carried on the observation, so the caller reads it from the
-/// owning `GameState3P`, as it does `turn_count` and `last_discard`.
-pub fn enc_input_3p(
-    obs: &Observation3P,
-    turn_count: u32,
-    kita_counts: [u8; 3],
-    last_discard: Option<u8>,
-) -> EncInput {
+fn enc_input_3p(obs: &Observation3P, turn_count: u32, kita_counts: [u8; 3]) -> EncInput {
     let pid = obs.player_id as usize;
     let oya = obs.oya as usize;
 
@@ -135,7 +107,7 @@ pub fn enc_input_3p(
         is_tenpai: obs.is_tenpai,
         dora_indicators: obs.dora_indicators.iter().map(|&t| t as u8).collect(),
         seats,
-        last_discard,
+        last_discard: obs.last_discard.map(|tile| tile as u8),
         round_wind: obs.round_wind,
         seat_wind: ((pid + 3 - oya) % 3) as u8,
         honba: obs.honba,
@@ -159,12 +131,6 @@ mod tests {
         serde_json::from_str(line).expect("valid mjai event")
     }
 
-    /// Regression: the "last discard" plane must one-hot the **tile that was
-    /// discarded**, not the discarder's seat. riichienv-core 0.4.8's
-    /// `Observation::last_discard` mislabels the `(pid, tile)` tuple and yields
-    /// the pid, which `tile_index` folds onto tile34 0 for every seat — so the
-    /// plane lit `1m` on every call decision and the model could never see the
-    /// tile it was being asked to pon/chi/ron.
     #[test]
     fn last_discard_plane_holds_the_tile_not_the_discarder_seat() {
         let hand = r#"["1m","2m","3m","4m","5m","6m","7m","8m","9m","1p","2p","3p","4p"]"#;
@@ -182,7 +148,7 @@ mod tests {
             r#"{"type":"dahai","actor":1,"pai":"9s","tsumogiri":true}"#,
         ));
 
-        let (buf, _legal) = obs_and_legal_4p(&mut state, 0);
+        let buf = observe_4p(&mut state, 0).features.encode();
         let t = tile_dim(4);
         let base = last_discard_channel(4) * t;
         let nine_sou = tile_index(104, 4).unwrap(); // 9s -> tile34 26
@@ -213,7 +179,7 @@ mod tests {
         )));
         state.apply_mjai_event(ev(r#"{"type":"tsumo","actor":0,"pai":"5p"}"#));
 
-        let (buf, _legal) = obs_and_legal_4p(&mut state, 0);
+        let buf = observe_4p(&mut state, 0).features.encode();
         let t = tile_dim(4);
         let base = last_discard_channel(4) * t;
         assert!(

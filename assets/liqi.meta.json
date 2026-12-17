@@ -1,10 +1,10 @@
 {
   "issuer": "chs_t",
-  "productVersion": "4.0.51",
-  "bundleHash": "4deaa586c80456db196c92ccda9d52c937dff000",
+  "productVersion": "4.0.52",
+  "bundleHash": "0960fd3a4c1c7525bbf31a41c1ff76545b872b6c",
   "modules": 11,
-  "messages": 1159,
+  "messages": 1175,
   "enums": 2,
-  "methods": 455,
-  "extractedAt": "2026-11-30T05:18:06.754Z"
+  "methods": 462,
+  "extractedAt": "2026-12-17T03:58:16.553Z"
 }

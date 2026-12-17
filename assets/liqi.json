@@ -174,6 +174,19 @@
               "type": "Account.Badge",
               "id": 35,
               "rule": "repeated"
+            },
+            "peak_mr_list": {
+              "type": "Account.PeakMrEntry",
+              "id": 36,
+              "rule": "repeated"
+            },
+            "rank_display_preference": {
+              "type": "uint32",
+              "id": 37
+            },
+            "faith": {
+              "type": "int32",
+              "id": 38
             }
           },
           "nested": {
@@ -218,6 +231,34 @@
                 "rank": {
                   "type": "uint32",
                   "id": 3
+                }
+              }
+            },
+            "PeakMrEntry": {
+              "fields": {
+                "category": {
+                  "type": "uint32",
+                  "id": 1
+                },
+                "season_id": {
+                  "type": "uint32",
+                  "id": 2
+                },
+                "mr": {
+                  "type": "uint32",
+                  "id": 3
+                },
+                "game_count": {
+                  "type": "uint32",
+                  "id": 4
+                },
+                "invitation_confirmed": {
+                  "type": "bool",
+                  "id": 5
+                },
+                "rank": {
+                  "type": "uint32",
+                  "id": 6
                 }
               }
             },
@@ -421,6 +462,11 @@
               "type": "ActivityMajWorkshopChanges",
               "id": 24,
               "rule": "repeated"
+            },
+            "chest_shop_discount_data": {
+              "type": "ChestShopDiscountActivityData",
+              "id": 25,
+              "rule": "repeated"
             }
           },
           "nested": {
@@ -512,6 +558,15 @@
             "ban_state": {
               "type": "uint32",
               "id": 18
+            },
+            "peak_mr_list": {
+              "type": "PeakMrItem",
+              "id": 19,
+              "rule": "repeated"
+            },
+            "rank_display_preference": {
+              "type": "uint32",
+              "id": 20
             }
           }
         },
@@ -7319,6 +7374,22 @@
             }
           }
         },
+        "ChestBindData": {
+          "fields": {
+            "bind_id": {
+              "type": "uint32",
+              "id": 1
+            },
+            "total_open_count": {
+              "type": "uint32",
+              "id": 2
+            },
+            "face_black_count": {
+              "type": "uint32",
+              "id": 3
+            }
+          }
+        },
         "ChestData": {
           "fields": {
             "chest_id": {
@@ -7356,6 +7427,105 @@
             "ticket_face_black_count": {
               "type": "uint32",
               "id": 4
+            }
+          }
+        },
+        "ChestDiscountActivityData": {
+          "fields": {
+            "activity_id": {
+              "type": "uint32",
+              "id": 1
+            },
+            "open_count": {
+              "type": "uint32",
+              "id": 2
+            }
+          }
+        },
+        "ChestInfoDataV3": {
+          "fields": {
+            "version": {
+              "type": "uint32",
+              "id": 1
+            },
+            "bind_data": {
+              "type": "ChestBindData",
+              "id": 3,
+              "rule": "repeated"
+            },
+            "chest_new_activity": {
+              "type": "ChestNewActivityData",
+              "id": 4,
+              "rule": "repeated"
+            },
+            "chest_discount_activity": {
+              "type": "ChestDiscountActivityData",
+              "id": 5,
+              "rule": "repeated"
+            }
+          }
+        },
+        "ChestNewActivityData": {
+          "fields": {
+            "activity_id": {
+              "type": "uint32",
+              "id": 1
+            },
+            "new_records": {
+              "type": "ChestNewActivityData.ChestNewRecord",
+              "id": 2,
+              "rule": "repeated"
+            },
+            "open_count": {
+              "type": "uint32",
+              "id": 3
+            },
+            "chest_id": {
+              "type": "uint32",
+              "id": 4
+            }
+          },
+          "nested": {
+            "ChestNewRecord": {
+              "fields": {
+                "resource_id": {
+                  "type": "uint32",
+                  "id": 1
+                },
+                "resource_count": {
+                  "type": "uint32",
+                  "id": 2
+                },
+                "time": {
+                  "type": "uint32",
+                  "id": 3
+                }
+              }
+            }
+          }
+        },
+        "ChestShopBoughtRecordData": {
+          "fields": {
+            "group_id": {
+              "type": "uint32",
+              "id": 1
+            },
+            "bought_count": {
+              "type": "uint32",
+              "id": 2
+            }
+          }
+        },
+        "ChestShopDiscountActivityData": {
+          "fields": {
+            "activity_id": {
+              "type": "uint32",
+              "id": 1
+            },
+            "bought_record": {
+              "type": "ChestShopBoughtRecordData",
+              "id": 2,
+              "rule": "repeated"
             }
           }
         },
@@ -8929,6 +9099,14 @@
                 "gold": {
                   "type": "int32",
                   "id": 6
+                },
+                "origin_mr": {
+                  "type": "uint32",
+                  "id": 7
+                },
+                "final_mr": {
+                  "type": "uint32",
+                  "id": 8
                 }
               }
             }
@@ -9062,6 +9240,14 @@
                 "gold": {
                   "type": "int32",
                   "id": 6
+                },
+                "origin_mr": {
+                  "type": "uint32",
+                  "id": 7
+                },
+                "final_mr": {
+                  "type": "uint32",
+                  "id": 8
                 }
               }
             },
@@ -9171,6 +9357,19 @@
             "contest_info": {
               "type": "ContestGameMetaData",
               "id": 4
+            },
+            "peak_season_id": {
+              "type": "uint32",
+              "id": 5
+            },
+            "peak_category": {
+              "type": "uint32",
+              "id": 6
+            },
+            "peak_mr_list": {
+              "type": "PeakMrItem",
+              "id": 7,
+              "rule": "repeated"
             }
           }
         },
@@ -10342,6 +10541,18 @@
               "requestType": "ReqChallangeLeaderboard",
               "responseType": "ResChallengeLeaderboard"
             },
+            "fetchSeasonLeaderboard": {
+              "requestType": "ReqSeasonLeaderboard",
+              "responseType": "ResSeasonLeaderboard"
+            },
+            "setRankDisplayPreference": {
+              "requestType": "ReqSetRankDisplayPreference",
+              "responseType": "ResCommon"
+            },
+            "confirmPeakSeason": {
+              "requestType": "ReqPeakSeasonConfirm",
+              "responseType": "ResCommon"
+            },
             "fetchMutiChallengeLevel": {
               "requestType": "ReqMutiChallengeLevel",
               "responseType": "ResMutiChallengeLevel"
@@ -11138,6 +11349,10 @@
               "requestType": "ReqCommon",
               "responseType": "ResChallengeSeasonInfo"
             },
+            "fetchSeasonInfo": {
+              "requestType": "ReqSeasonInfo",
+              "responseType": "ResSeasonInfo"
+            },
             "receiveChallengeRankReward": {
               "requestType": "ReqReceiveChallengeRankReward",
               "responseType": "ResReceiveChallengeRankReward"
@@ -11813,6 +12028,18 @@
             "majWorkshopActivityGardenRestoreAndCollect": {
               "requestType": "ReqMajWorkshopActivityGardenRestoreAndCollect",
               "responseType": "ResMajWorkshopActivityGardenRestoreAndCollect"
+            },
+            "fetchPeakSeasonData": {
+              "requestType": "ReqCommon",
+              "responseType": "ResPeakSeasonData"
+            },
+            "chestNewActivitySelect": {
+              "requestType": "ReqChestNewActivitySelect",
+              "responseType": "ResCommon"
+            },
+            "fetchChestInfo": {
+              "requestType": "ReqCommon",
+              "responseType": "ResFetchChestInfo"
             }
           }
         },
@@ -12814,6 +13041,15 @@
               "type": "BadgeAchieveProgress",
               "id": 6,
               "rule": "repeated"
+            },
+            "mr_change_list": {
+              "type": "NotifyGameFinishRewardV2.MrChange",
+              "id": 7,
+              "rule": "repeated"
+            },
+            "peak_template_id": {
+              "type": "uint32",
+              "id": 8
             }
           },
           "nested": {
@@ -12891,6 +13127,34 @@
                   "type": "RewardSlot",
                   "id": 5,
                   "rule": "repeated"
+                }
+              }
+            },
+            "MrChange": {
+              "fields": {
+                "account_id": {
+                  "type": "uint32",
+                  "id": 1
+                },
+                "category": {
+                  "type": "uint32",
+                  "id": 2
+                },
+                "origin": {
+                  "type": "uint32",
+                  "id": 3
+                },
+                "final": {
+                  "type": "uint32",
+                  "id": 4
+                },
+                "origin_rank": {
+                  "type": "uint32",
+                  "id": 5
+                },
+                "final_rank": {
+                  "type": "uint32",
+                  "id": 6
                 }
               }
             }
@@ -12999,6 +13263,33 @@
             "location": {
               "type": "string",
               "id": 5
+            },
+            "mr_list": {
+              "type": "NotifyMatchGameStart.MrItem",
+              "id": 6,
+              "rule": "repeated"
+            }
+          },
+          "nested": {
+            "MrItem": {
+              "fields": {
+                "account_id": {
+                  "type": "uint32",
+                  "id": 1
+                },
+                "mr": {
+                  "type": "uint32",
+                  "id": 2
+                },
+                "category": {
+                  "type": "uint32",
+                  "id": 3
+                },
+                "rank": {
+                  "type": "uint32",
+                  "id": 4
+                }
+              }
             }
           }
         },
@@ -13508,6 +13799,34 @@
             }
           }
         },
+        "PeakMrItem": {
+          "fields": {
+            "category": {
+              "type": "uint32",
+              "id": 1
+            },
+            "season_id": {
+              "type": "uint32",
+              "id": 2
+            },
+            "mr": {
+              "type": "uint32",
+              "id": 3
+            },
+            "game_count": {
+              "type": "uint32",
+              "id": 4
+            },
+            "rank": {
+              "type": "uint32",
+              "id": 5
+            },
+            "account_id": {
+              "type": "uint32",
+              "id": 6
+            }
+          }
+        },
         "PlayerBaseView": {
           "fields": {
             "account_id": {
@@ -13545,6 +13864,15 @@
             "is_banned": {
               "type": "uint32",
               "id": 9
+            },
+            "peak_mr_list": {
+              "type": "PeakMrItem",
+              "id": 10,
+              "rule": "repeated"
+            },
+            "rank_display_preference": {
+              "type": "uint32",
+              "id": 11
             }
           }
         },
@@ -13598,6 +13926,19 @@
             "team_name": {
               "type": "string",
               "id": 12
+            },
+            "peak_mr_list": {
+              "type": "PeakMrItem",
+              "id": 13,
+              "rule": "repeated"
+            },
+            "rank_display_preference": {
+              "type": "uint32",
+              "id": 14
+            },
+            "peak_template_id": {
+              "type": "uint32",
+              "id": 15
             }
           }
         },
@@ -15133,6 +15474,22 @@
             "verified": {
               "type": "uint32",
               "id": 14
+            },
+            "origin_mr": {
+              "type": "uint32",
+              "id": 15
+            },
+            "final_mr": {
+              "type": "uint32",
+              "id": 16
+            },
+            "origin_mr_rank": {
+              "type": "uint32",
+              "id": 17
+            },
+            "peak_template_id": {
+              "type": "uint32",
+              "id": 18
             }
           }
         },
@@ -15808,6 +16165,10 @@
             "count": {
               "type": "uint32",
               "id": 2
+            },
+            "price": {
+              "type": "uint32",
+              "id": 3
             }
           }
         },
@@ -16004,6 +16365,18 @@
                   "id": 3
                 }
               }
+            }
+          }
+        },
+        "ReqChestNewActivitySelect": {
+          "fields": {
+            "activity_id": {
+              "type": "uint32",
+              "id": 1
+            },
+            "chest_id": {
+              "type": "uint32",
+              "id": 2
             }
           }
         },
@@ -19134,6 +19507,10 @@
             "choose_group_activity_id": {
               "type": "uint32",
               "id": 5
+            },
+            "chest_new_activity_id": {
+              "type": "uint32",
+              "id": 6
             }
           }
         },
@@ -19204,6 +19581,14 @@
         "ReqPayMonthTicket": {
           "fields": {
             "ticket_id": {
+              "type": "uint32",
+              "id": 1
+            }
+          }
+        },
+        "ReqPeakSeasonConfirm": {
+          "fields": {
+            "season_id": {
               "type": "uint32",
               "id": 1
             }
@@ -19733,6 +20118,30 @@
             }
           }
         },
+        "ReqSeasonInfo": {
+          "fields": {
+            "season_type": {
+              "type": "uint32",
+              "id": 1
+            }
+          }
+        },
+        "ReqSeasonLeaderboard": {
+          "fields": {
+            "season_type": {
+              "type": "uint32",
+              "id": 1
+            },
+            "season_id": {
+              "type": "uint32",
+              "id": 2
+            },
+            "dimension": {
+              "type": "uint32",
+              "id": 3
+            }
+          }
+        },
         "ReqSelectChestChooseGroupActivity": {
           "fields": {
             "activity_id": {
@@ -19988,6 +20397,14 @@
               "type": "uint32",
               "id": 1,
               "rule": "repeated"
+            }
+          }
+        },
+        "ReqSetRankDisplayPreference": {
+          "fields": {
+            "type": {
+              "type": "uint32",
+              "id": 1
             }
           }
         },
@@ -21038,6 +21455,11 @@
               "type": "ActivityMMOData",
               "id": 39,
               "rule": "repeated"
+            },
+            "chest_shop_discount_data": {
+              "type": "ChestShopDiscountActivityData",
+              "id": 40,
+              "rule": "repeated"
             }
           },
           "nested": {
@@ -21538,17 +21960,10 @@
               "type": "Error",
               "id": 1
             },
-            "chest_id": {
-              "type": "uint32",
-              "id": 2
-            },
-            "consume_count": {
-              "type": "uint32",
-              "id": 3
-            },
-            "faith_count": {
-              "type": "int32",
-              "id": 4
+            "chest_discount_activity": {
+              "type": "ChestShopDiscountActivityData",
+              "id": 5,
+              "rule": "repeated"
             }
           }
         },
@@ -22876,6 +23291,22 @@
                     "level3": {
                       "type": "AccountLevel",
                       "id": 9
+                    },
+                    "origin_mr": {
+                      "type": "uint32",
+                      "id": 10
+                    },
+                    "final_mr": {
+                      "type": "uint32",
+                      "id": 11
+                    },
+                    "origin_mr_rank": {
+                      "type": "uint32",
+                      "id": 12
+                    },
+                    "peak_template_id": {
+                      "type": "uint32",
+                      "id": 13
                     }
                   }
                 }
@@ -23089,6 +23520,18 @@
               "type": "uint32",
               "id": 7,
               "rule": "repeated"
+            }
+          }
+        },
+        "ResFetchChestInfo": {
+          "fields": {
+            "error": {
+              "type": "Error",
+              "id": 1
+            },
+            "chest_info": {
+              "type": "ChestInfoDataV3",
+              "id": 2
             }
           }
         },
@@ -23690,6 +24133,14 @@
             "recharge_info": {
               "type": "ResFetchRechargeInfo",
               "id": 35
+            },
+            "peak_season_data": {
+              "type": "ResPeakSeasonData",
+              "id": 36
+            },
+            "chest_info": {
+              "type": "ResFetchChestInfo",
+              "id": 37
             }
           }
         },
@@ -25442,11 +25893,6 @@
               "id": 2,
               "rule": "repeated"
             },
-            "faiths": {
-              "type": "ResMisc.MiscFaithData",
-              "id": 3,
-              "rule": "repeated"
-            },
             "verified_hidden": {
               "type": "uint32",
               "id": 4
@@ -25458,20 +25904,6 @@
             "disable_room_random_bot_char": {
               "type": "uint32",
               "id": 6
-            }
-          },
-          "nested": {
-            "MiscFaithData": {
-              "fields": {
-                "faith_id": {
-                  "type": "uint32",
-                  "id": 1
-                },
-                "count": {
-                  "type": "int32",
-                  "id": 2
-                }
-              }
             }
           }
         },
@@ -25674,14 +26106,14 @@
               "type": "uint32",
               "id": 3
             },
-            "faith_count": {
-              "type": "uint32",
-              "id": 4
-            },
             "chest_replace_up": {
               "type": "ResOpenChest.ChestReplaceCountData",
               "id": 5,
               "rule": "repeated"
+            },
+            "chest_info": {
+              "type": "ChestInfoDataV3",
+              "id": 6
             }
           },
           "nested": {
@@ -25765,6 +26197,53 @@
             "resource_count": {
               "type": "uint32",
               "id": 3
+            }
+          }
+        },
+        "ResPeakSeasonData": {
+          "fields": {
+            "error": {
+              "type": "Error",
+              "id": 1
+            },
+            "peak_mr_list": {
+              "type": "ResPeakSeasonData.PeakMrEntry",
+              "id": 2,
+              "rule": "repeated"
+            },
+            "rank_display_preference": {
+              "type": "uint32",
+              "id": 3
+            }
+          },
+          "nested": {
+            "PeakMrEntry": {
+              "fields": {
+                "category": {
+                  "type": "uint32",
+                  "id": 1
+                },
+                "season_id": {
+                  "type": "uint32",
+                  "id": 2
+                },
+                "mr": {
+                  "type": "uint32",
+                  "id": 3
+                },
+                "game_count": {
+                  "type": "uint32",
+                  "id": 4
+                },
+                "invitation_confirmed": {
+                  "type": "bool",
+                  "id": 5
+                },
+                "rank": {
+                  "type": "uint32",
+                  "id": 6
+                }
+              }
             }
           }
         },
@@ -26522,6 +27001,88 @@
             "account_id": {
               "type": "uint32",
               "id": 2
+            }
+          }
+        },
+        "ResSeasonInfo": {
+          "fields": {
+            "error": {
+              "type": "Error",
+              "id": 1
+            },
+            "season_list": {
+              "type": "ResSeasonInfo.SeasonInfo",
+              "id": 2,
+              "rule": "repeated"
+            }
+          },
+          "nested": {
+            "SeasonInfo": {
+              "fields": {
+                "season_type": {
+                  "type": "uint32",
+                  "id": 1
+                },
+                "season_id": {
+                  "type": "uint32",
+                  "id": 2
+                },
+                "start_time": {
+                  "type": "uint32",
+                  "id": 3
+                },
+                "end_time": {
+                  "type": "uint32",
+                  "id": 4
+                },
+                "state": {
+                  "type": "uint32",
+                  "id": 5
+                },
+                "template_id": {
+                  "type": "uint32",
+                  "id": 6
+                }
+              }
+            }
+          }
+        },
+        "ResSeasonLeaderboard": {
+          "fields": {
+            "error": {
+              "type": "Error",
+              "id": 1
+            },
+            "items": {
+              "type": "ResSeasonLeaderboard.Item",
+              "id": 2,
+              "rule": "repeated"
+            },
+            "self_rank": {
+              "type": "uint32",
+              "id": 3
+            }
+          },
+          "nested": {
+            "Item": {
+              "fields": {
+                "account_id": {
+                  "type": "uint32",
+                  "id": 1
+                },
+                "score": {
+                  "type": "int64",
+                  "id": 2
+                },
+                "count": {
+                  "type": "uint32",
+                  "id": 3
+                },
+                "data": {
+                  "type": "string",
+                  "id": 4
+                }
+              }
             }
           }
         },

@@ -15490,6 +15490,10 @@
             "peak_template_id": {
               "type": "uint32",
               "id": 18
+            },
+            "rank_display_preference": {
+              "type": "uint32",
+              "id": 19
             }
           }
         },
@@ -23307,6 +23311,10 @@
                     "peak_template_id": {
                       "type": "uint32",
                       "id": 13
+                    },
+                    "rank_display_preference": {
+                      "type": "uint32",
+                      "id": 14
                     }
                   }
                 }
